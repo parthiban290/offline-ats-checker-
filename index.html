@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATS Resume Checker — offline</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/>
+    </svg>
+    <span>ATS Resume Checker</span>
+  </div>
+  <div class="topbar-actions">
+    <span class="pill ok">100% offline · no upload</span>
+    <button class="ghost" id="btnReset" type="button" title="Reset this page">Reset</button>
+  </div>
+</header>
+
+<nav class="viewtabs" role="tablist">
+  <button class="vtab active" data-view="single" role="tab" type="button">Single check</button>
+  <button class="vtab" data-view="bulk" role="tab" type="button">Bulk screen &amp; email</button>
+</nav>
+
+<!-- ============================ SINGLE ============================ -->
+<div class="layout" id="view-single">
+
+  <section class="panel input-panel" id="inputPanel">
+    <div class="panel-head">
+      <h2><span class="step">1</span> Job description</h2>
+      <span class="muted small" id="jdCount">0 words</span>
+    </div>
+    <textarea id="jd" spellcheck="false" placeholder="Paste the full job posting here — responsibilities, requirements, and the 'nice to have' list."></textarea>
+
+    <div class="panel-head mt">
+      <h2><span class="step">2</span> Resume</h2>
+      <span class="muted small">PDF · DOCX · TXT</span>
+    </div>
+
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a resume file">
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5-5 5 5"/><path d="M12 5v12"/>
+      </svg>
+      <p><strong>Drop a resume here</strong> or click to choose a file</p>
+      <p class="muted small">Parsing happens inside this browser tab. Nothing leaves this computer.</p>
+      <input id="file" type="file" accept=".pdf,.docx,.txt,.md,text/plain,application/pdf" hidden>
+    </div>
+
+    <div class="fileinfo" id="fileInfo" hidden>
+      <div class="fileinfo-row">
+        <div>
+          <div class="fileinfo-name" id="fileName">—</div>
+          <div class="muted small" id="fileMeta">—</div>
+        </div>
+        <button class="ghost small" id="btnClearFile" type="button">Remove</button>
+      </div>
+      <div class="progress" id="progress" hidden><div class="progress-bar" id="progressBar"></div></div>
+    </div>
+
+    <details class="paste-box" id="pasteBox">
+      <summary>Or paste the resume text instead</summary>
+      <textarea id="resumeText" spellcheck="false" placeholder="Paste plain resume text…"></textarea>
+    </details>
+
+    <button class="primary" id="btnAnalyze" type="button" disabled>Analyze resume</button>
+    <p class="muted tiny" id="hint">Add a job description and a resume to start.</p>
+  </section>
+
+  <section class="panel results-panel" id="results">
+    <div class="empty" id="emptyState">
+      <svg viewBox="0 0 24 24" width="46" height="46" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>
+      </svg>
+      <h3>Your ATS report appears here</h3>
+      <p class="muted">Score, missing keywords, section checks, and parser warnings — scored the way Workday, Taleo and Greenhouse-style parsers read a file.</p>
+    </div>
+    <div id="report" hidden></div>
+  </section>
+
+</div>
+
+<!-- ============================ BULK ============================ -->
+<div class="layout bulk-grid" id="view-bulk" hidden>
+
+  <div class="rail">
+    <section class="panel" id="bulkSetup">
+      <div class="panel-head">
+        <h2><span class="step">1</span> Job description</h2>
+      </div>
+      <textarea id="bulkJd" spellcheck="false" placeholder="Paste the job posting — every resume in the ZIP is scored against this."></textarea>
+
+      <div class="threshold">
+        <div class="threshold-label"><span>Shortlist cut-off</span><span id="thVal">60</span></div>
+        <input type="range" id="threshold" min="20" max="90" step="5" value="60">
+        <div class="scale"><span>20 · strict</span><span>90 · lenient</span></div>
+      </div>
+
+      <div class="panel-head mt">
+        <h2><span class="step">2</span> Resumes zip</h2>
+        <span class="muted small">.zip of PDF / DOCX / TXT</span>
+      </div>
+
+      <div class="drop" id="zipDrop" tabindex="0" role="button" aria-label="Choose a zip of resumes">
+        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5-5 5 5"/><path d="M12 5v12"/>
+        </svg>
+        <p><strong>Drop the ZIP here</strong> or click to browse</p>
+        <p class="muted small">Folders inside the zip are fine — they are flattened.</p>
+        <input id="zipFile" type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+      </div>
+
+      <div class="fileinfo" id="zipInfo" hidden>
+        <div class="fileinfo-row">
+          <div>
+            <div class="fileinfo-name" id="zipName">—</div>
+            <div class="muted small" id="zipMeta">—</div>
+          </div>
+          <button class="ghost small" id="btnClearZip" type="button">Remove</button>
+        </div>
+        <div class="progress" id="zipProgress" hidden><div class="progress-bar" id="zipBar"></div></div>
+      </div>
+
+      <button class="primary" id="btnScreen" type="button" disabled>Screen all resumes</button>
+      <p class="muted tiny" id="bulkHint">Add the job description and a ZIP of resumes.</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Emails</h2></div>
+      <label class="note" style="display:block;margin-bottom:6px">
+        <input type="checkbox" id="moveAuto" checked> Move a candidate automatically when the cut-off changes
+      </label>
+      <div style="display:grid;gap:8px;margin-top:10px">
+        <button class="ghost" id="btnTemplates" type="button">Edit email templates</button>
+        <button class="ghost" id="btnGenEmails" type="button" disabled>Build .eml files (ZIP)</button>
+        <button class="ghost" id="btnSendSmtp" type="button" disabled>Send now via local mail server</button>
+        <button class="ghost" id="btnExportCsv" type="button" disabled>Export shortlist CSV</button>
+      </div>
+      <p class="note" style="margin-top:10px" id="mailNote">
+        <b>No setup:</b> “Build .eml files” gives you one ready-to-send draft per candidate — open it, click Send.
+        <br><b>Full auto:</b> run <code>start-email-server.bat</code> once and add your SMTP settings to <code>.env</code>, then “Send now” delivers everyone in one go. Both are free.
+      </p>
+      <div id="smtpStatus" class="note" style="margin-top:8px"></div>
+      <div id="serverBanner" style="margin-top:8px"></div>
+    </section>
+  </div>
+
+  <section class="panel" id="boardPanel">
+    <div class="bulk-summary" id="bulkSummary" hidden></div>
+
+    <div class="empty" id="bulkEmpty">
+      <svg viewBox="0 0 24 24" width="42" height="42" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 8h20v4H2z"/><path d="M10 12h4"/>
+      </svg>
+      <h3>Shortlist and reject lanes appear here</h3>
+      <p class="muted">Every resume is scored against the job description, then sorted into Selected or Rejected. Drag a card — or use its button — to overrule the machine.</p>
+    </div>
+
+    <div class="board" id="bulkBoard" hidden>
+      <div class="lane select" data-lane="select">
+        <div class="lane-head">
+          <h3><span class="lane-dot"></span>Selected</h3>
+          <span class="lane-count" id="countSelect">0</span>
+        </div>
+        <div class="lane-body" id="laneSelect" data-lane="select"></div>
+      </div>
+      <div class="lane reject" data-lane="reject">
+        <div class="lane-head">
+          <h3><span class="lane-dot"></span>Rejected</h3>
+          <span class="lane-count" id="countReject">0</span>
+        </div>
+        <div class="lane-body" id="laneReject" data-lane="reject"></div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<footer class="footer">
+  <span>Runs fully offline · PDFs read with PDF.js, DOCX with Mammoth.js, ZIP with fflate · No accounts, no API keys, no cost</span>
+</footer>
+
+<div id="modalRoot"></div>
+
+<!-- Vendored, local copies. Classic scripts so the page works from file:// with no server. -->
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf.worker.min.js"></script>
+<script src="vendor/mammoth.browser.min.js"></script>
+<script src="vendor/fflate.js"></script>
+<script src="samples.js"></script>
+<script src="app.js"></script>
+<script src="bulk.js"></script>
+</body>
+</html>

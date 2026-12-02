@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Environment (contains SMTP credentials — do NOT commit)
+.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Build / output
+out/
+dist/
+*.bak
+*.bak-*
+
+# Test exports (browser downloads)
+browser-exports/
+
+# Python
+__pycache__/
+*.pyc

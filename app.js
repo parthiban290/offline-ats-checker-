@@ -1,0 +1,1131 @@
+/* =====================================================================
+   ATS Resume Checker — offline scoring engine + UI
+   No network calls. No dependencies beyond the two vendored parsers
+   (PDF.js for PDFs, Mammoth.js for DOCX) loaded from ./vendor.
+   ===================================================================== */
+(function (global) {
+  'use strict';
+
+  /* ------------------------------------------------------------------
+     1. Language data
+     ------------------------------------------------------------------ */
+
+  var STOP = new Set(('a about above across after again against all also am an and any are as at be because been before being below between both by '
+    + 'can could did do does doing down during each few for from further had has have having he her here hers herself him himself his how i if in into is '
+    + 'it its itself just me more most my myself no nor not now of off on once only or other our ours ourselves out over own same she should so some such '
+    + 'than that the their theirs them themselves then there these they this those through to too under until up very was we were what when where which '
+    + 'while who whom why will with would you your yours yourself yourselves etc via per using use used within upon among may might must shall able '
+    + 'role work working works job position candidate candidates ideal preferred required requirements responsibilities qualifications experience years year '
+    + 'team teams company companies looking seeking join plus strong good excellent new help including well also opportunity opportunities applicant applicants '
+    + 'apply application day days month months time full part based must-have nice have has had we\'ll our our ' ).split(/\s+/));
+
+  var ACTION_VERBS = new Set(('achieved accelerated administered analyzed analysed architected audited automated built chaired coached collaborated communicated '
+    + 'completed conceived conducted configured consolidated constructed contributed converted coordinated created cut delivered deployed designed developed '
+    + 'directed documented drove earned engineered established evaluated executed expanded facilitated forecasted generated grew guided identified implemented '
+    + 'improved increased influenced initiated innovated inspected installed integrated introduced launched led leveraged maintained managed mentored migrated '
+    + 'modernized negotiated optimized optimised orchestrated organized oversaw owned partnered performed pioneered planned prepared presented prioritized '
+    + 'produced programmed proposed provided published reduced refined reorganized resolved restored reviewed revamped saved scaled scheduled secured '
+    + 'shipped simplified spearheaded standardized streamlined strengthened structured supported tested trained transformed upgraded validated').split(/\s+/));
+
+  // [canonical term, ...aliases] — aliases are matched case-insensitively as phrases
+  var SKILLS = [
+    ['JavaScript', 'js'], ['TypeScript'], ['React', 'react.js', 'reactjs'], ['Next.js', 'nextjs'], ['Vue', 'vue.js', 'vuejs'],
+    ['Angular', 'angularjs'], ['Node.js', 'nodejs', 'node'], ['Express', 'express.js'], ['Python'], ['Django'], ['Flask'], ['FastAPI'],
+    ['Java'], ['Spring Boot', 'springboot', 'spring'], ['C#', 'csharp'], ['.NET', 'dotnet', 'asp.net'], ['PHP'], ['Laravel'], ['Ruby', 'ruby on rails'],
+    ['Go', 'golang'], ['Rust'], ['Kotlin'], ['Swift'], ['Flutter'], ['React Native'], ['Dart'],
+    ['HTML', 'html5'], ['CSS', 'css3'], ['Sass', 'scss'], ['Tailwind', 'tailwindcss'], ['Bootstrap'], ['jQuery'],
+    ['SQL'], ['MySQL'], ['PostgreSQL', 'postgres'], ['MongoDB', 'mongo'], ['Redis'], ['Oracle'], ['SQL Server', 'mssql'], ['SQLite'],
+    ['NoSQL'], ['Elasticsearch', 'elastic search'], ['GraphQL'], ['REST API', 'rest apis', 'restful', 'rest'], ['Microservices'], ['gRPC'],
+    ['AWS', 'amazon web services'], ['Azure'], ['GCP', 'google cloud'], ['Docker'], ['Kubernetes', 'k8s'], ['Terraform'], ['Ansible'],
+    ['Jenkins'], ['CI/CD', 'ci cd', 'continuous integration', 'continuous delivery'], ['Git'], ['GitHub'], ['GitLab'], ['Bitbucket'],
+    ['Linux'], ['Bash', 'shell scripting'], ['Nginx'], ['Apache'], ['Serverless'], ['Lambda'],
+    ['Machine Learning', 'ml'], ['Deep Learning'], ['NLP', 'natural language processing'], ['Computer Vision'],
+    ['TensorFlow'], ['PyTorch'], ['Scikit-learn', 'sklearn'], ['Pandas'], ['NumPy'], ['OpenAI'], ['LLM', 'large language models'],
+    ['Data Analysis', 'data analytics'], ['Data Science'], ['Power BI', 'powerbi'], ['Tableau'], ['Excel', 'ms excel', 'advanced excel', 'microsoft excel'],
+    ['Pivot Tables', 'pivot table'], ['VLOOKUP', 'vlookup'], ['Macros', 'vba'], ['Google Sheets'], ['Looker', 'looker studio'], ['ETL'],
+    ['Snowflake'], ['BigQuery'], ['Spark', 'apache spark'], ['Hadoop'], ['Airflow'], ['dbt'], ['Kafka'],
+    ['Agile'], ['Scrum'], ['Kanban'], ['Jira'], ['Confluence'], ['SAFe'], ['Waterfall'], ['SDLC'], ['Stakeholder Management', 'stakeholder'],
+    ['Project Management', 'project manager'], ['Product Management'], ['Roadmap'], ['Sprint Planning', 'sprint'],
+    ['Requirements Gathering', 'business requirements', 'brd'], ['Business Analysis', 'business analyst'], ['UAT', 'user acceptance testing'],
+    ['Salesforce'], ['HubSpot'], ['SAP'], ['Oracle ERP'], ['Zoho'], ['Tally', 'tally erp'], ['QuickBooks', 'quickbooks online'], ['Xero'],
+    ['GST'], ['TDS'], ['Taxation', 'tax'], ['Audit', 'auditing'], ['Bookkeeping', 'book keeping'], ['Accounts Payable', 'ap'], ['Accounts Receivable', 'ar'],
+    ['Financial Reporting', 'financial statements'], ['Budgeting', 'budget'], ['Forecasting'], ['Variance Analysis'], ['Reconciliation', 'bank reconciliation'],
+    ['P&L', 'profit and loss'], ['IFRS'], ['GAAP'], ['Costing'], ['Payroll'],
+    ['Figma'], ['Adobe Photoshop', 'photoshop'], ['Adobe Illustrator', 'illustrator'], ['Adobe XD'], ['Sketch'], ['Canva'], ['InDesign'],
+    ['UX', 'user experience'], ['UI', 'user interface'], ['Wireframe', 'wireframing'], ['Prototyping', 'prototype'], ['Design System'],
+    ['SEO', 'search engine optimization'], ['SEM'], ['Google Analytics', 'ga4'], ['Google Ads', 'adwords'], ['Meta Ads', 'facebook ads'],
+    ['Content Marketing'], ['Copywriting'], ['Email Marketing', 'mailchimp'], ['Social Media'], ['CRM'], ['Lead Generation'],
+    ['Customer Service', 'customer support', 'client servicing'], ['Customer Success'], ['Sales', 'selling'], ['Negotiation'], ['Cold Calling'],
+    ['Recruitment', 'talent acquisition', 'hiring'], ['Onboarding'], ['HRIS'], ['HR Policies', 'human resources'], ['Performance Management'],
+    ['Operations'], ['Logistics'], ['Supply Chain'], ['Procurement', 'purchasing'], ['Inventory Management', 'inventory'],
+    ['Quality Assurance', 'qa'], ['Quality Control', 'qc'], ['Six Sigma'], ['Lean'], ['ISO 9001', 'iso'], ['SOP', 'standard operating procedures'],
+    ['Process Improvement'], ['Root Cause Analysis', 'rca'], ['5S'], ['Health and Safety', 'ehs', 'hse'],
+    ['Microsoft Office', 'ms office'], ['Word', 'ms word'], ['PowerPoint', 'powerpoint', 'ms powerpoint'], ['Outlook'], ['Visio'],
+    ['Python scripting'], ['Automation'], ['Testing', 'unit testing'], ['Selenium'], ['Cypress'], ['Playwright'], ['Jest'], ['Manual Testing'],
+    ['Load Testing'], ['Postman'], ['Swagger'], ['OAuth'], ['JWT'], ['Security', 'cybersecurity'], ['Penetration Testing', 'pen test'],
+    ['Networking'], ['TCP/IP'], ['VPN'], ['Firewall'], ['Active Directory'], ['Windows Server'], ['VMware'], ['Backup and Recovery'],
+    ['Technical Writing', 'documentation'], ['Presentation Skills', 'presentations'], ['Problem Solving'], ['Communication Skills'],
+    ['Leadership'], ['Mentoring'], ['Cross-functional Collaboration', 'cross functional'], ['Time Management'], ['Multitasking']
+  ];
+
+  var SECTION_DEFS = [
+    { key: 'summary', label: 'Summary / Objective', pts: 2, re: /^(professional\s+)?(summary|profile|objective|about\s*(me)?|career\s+(summary|objective))\b/i },
+    { key: 'experience', label: 'Work Experience', pts: 3, re: /^((work|professional|employment|relevant|industry)\s+)?(experience|employment(\s+history)?|work\s+history|career\s+history|professional\s+background)\b/i },
+    { key: 'education', label: 'Education', pts: 2, re: /^(education|academic(s|\s+background|\s+qualifications)?|qualifications?|educational\s+background)\b/i },
+    { key: 'skills', label: 'Skills', pts: 2, re: /^((technical|core|key|professional)\s+)?(skills|competencies|technologies|tech\s+stack|expertise|proficiencies)\b/i },
+    { key: 'projects', label: 'Projects / Achievements', pts: 1, re: /^(projects?|personal\s+projects|portfolio|achievements|accomplishments|key\s+projects)\b/i },
+    { key: 'certs', label: 'Certifications / Training', pts: 1, re: /^(certifications?|licenses?|courses?|training|workshops?)\b/i }
+  ];
+
+  /* ------------------------------------------------------------------
+     2. Text utilities
+     ------------------------------------------------------------------ */
+
+  function normalize(s) {
+    return String(s || '')
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[\u2013\u2014]/g, '-')
+      .replace(/[^A-Za-z0-9+#.\/ ]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function words(s) {
+    return normalize(s).split(' ').filter(Boolean);
+  }
+
+  function stem(w) {
+    if (w.length > 5 && /ies$/.test(w)) return w.slice(0, -3) + 'y';
+    if (w.length > 5 && /(sses|xes|ches|shes)$/.test(w)) return w.slice(0, -2);
+    if (w.length > 4 && /s$/.test(w) && !/(ss|us|is)$/.test(w)) return w.slice(0, -1);
+    if (w.length > 6 && /ing$/.test(w)) return w.slice(0, -3);
+    if (w.length > 5 && /ed$/.test(w)) return w.slice(0, -2);
+    return w;
+  }
+
+  function stemAll(tokens) { return tokens.map(stem); }
+
+  // Light fuzzy token equality: exact stem match, or one token is a prefix of
+  // the other with at most 2 extra characters (manage / managing / managed).
+  function tokenEq(a, b) {
+    if (a === b) return true;
+    var s = a.length <= b.length ? a : b;
+    var l = a.length <= b.length ? b : a;
+    if (s.length >= 4 && l.indexOf(s) === 0 && l.length - s.length <= 2) return true;
+    return false;
+  }
+
+  function hasPhrase(stemmedTokens, phrase) {
+    var p = words(phrase).map(stem);
+    if (!p.length) return false;
+    outer: for (var i = 0; i + p.length <= stemmedTokens.length; i++) {
+      for (var j = 0; j < p.length; j++) if (!tokenEq(stemmedTokens[i + j], p[j])) continue outer;
+      return true;
+    }
+    return false;
+  }
+
+  function countPhrase(normText, phrase) {
+    var p = normalize(phrase);
+    if (!p) return 0;
+    var hay = ' ' + normText + ' ';
+    var needle = ' ' + p + ' ';
+    var n = 0, i = 0;
+    while ((i = hay.indexOf(needle, i)) !== -1) { n++; i += needle.length - 1; }
+    return n;
+  }
+
+  function countMatches(text, re) {
+    var m = String(text || '').match(re);
+    return m ? m.length : 0;
+  }
+
+  function pct(x) { return Math.max(0, Math.min(100, Math.round(x))); }
+
+  /* ------------------------------------------------------------------
+     3. Extraction — PDF / DOCX / TXT
+     ------------------------------------------------------------------ */
+
+  function groupLines(items) {
+    var lines = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it || typeof it.str !== 'string' || !it.str.trim()) continue;
+      var tr = it.transform || [1, 0, 0, 10, 0, 0];
+      var x = tr[4], y = tr[5];
+      var h = Math.abs(tr[3]) || it.height || 10;
+      var line = null;
+      for (var k = 0; k < lines.length; k++) {
+        if (Math.abs(lines[k].y - y) <= Math.max(2, h * 0.45)) { line = lines[k]; break; }
+      }
+      if (!line) { line = { y: y, h: h, items: [] }; lines.push(line); }
+      line.items.push({ x: x, w: (typeof it.width === 'number' && it.width > 0) ? it.width : (it.str.length * h * 0.5), s: it.str });
+    }
+    lines.sort(function (a, b) { return b.y - a.y; });
+    return lines;
+  }
+
+  function lineToText(line) {
+    var items = line.items.slice().sort(function (a, b) { return a.x - b.x; });
+    var out = '';
+    var prevEnd = null;
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (prevEnd !== null && it.x - prevEnd > Math.max(1.5, line.h * 0.22) && out.slice(-1) !== ' ') out += ' ';
+      out += it.s;
+      prevEnd = it.x + it.w;
+    }
+    return out.replace(/\s+/g, ' ').trim();
+  }
+
+  // Column heuristic: distinct left-edge clusters on the same page with
+  // items sitting side by side (overlapping vertical bands).
+  function detectColumns(pagesItems) {
+    for (var p = 0; p < pagesItems.length; p++) {
+      var items = pagesItems[p].filter(function (i) { return i && i.str && i.str.trim().length > 0; });
+      if (items.length < 20) continue;
+      var totalChars = 0, i;
+      for (i = 0; i < items.length; i++) totalChars += items[i].str.trim().length;
+      if (!totalChars) continue;
+
+      var bins = {}, minX = Infinity, maxX = -Infinity;
+      for (i = 0; i < items.length; i++) {
+        var x = items[i].transform ? items[i].transform[4] : 0;
+        var key = Math.round(x / 12) * 12;
+        bins[key] = (bins[key] || 0) + items[i].str.trim().length;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+      // merge neighbouring bins
+      var keys = Object.keys(bins).map(Number).sort(function (a, b) { return a - b; });
+      var clusters = [], cur = null;
+      for (i = 0; i < keys.length; i++) {
+        var k2 = keys[i];
+        if (cur && k2 - cur.end <= 24) { cur.end = k2; cur.chars += bins[k2]; cur.bins.push(k2); }
+        else { cur = { start: k2, end: k2, chars: bins[k2], bins: [k2] }; clusters.push(cur); }
+      }
+      var big = clusters.filter(function (c) { return c.chars / totalChars >= 0.14; });
+      if (big.length < 2) continue;
+
+      var width = Math.max(1, maxX - minX);
+      var a = big[0], b = big[1];
+      if ((a.start - b.start) > 0) { var t = a; a = b; b = t; }
+      var gap = b.start - a.end;
+      if (gap < width * 0.12) continue;
+
+      // side-by-side test: vertical bands shared by both clusters
+      var bandsA = {}, bandsB = {};
+      for (i = 0; i < items.length; i++) {
+        var xi = items[i].transform ? items[i].transform[4] : 0;
+        var yi = Math.round((items[i].transform ? items[i].transform[5] : 0) / 8);
+        if (xi >= a.start - 12 && xi <= a.end + 12) bandsA[yi] = 1;
+        else if (xi >= b.start - 12 && xi <= b.end + 12) bandsB[yi] = 1;
+      }
+      var shared = 0;
+      for (var kk in bandsA) if (bandsB[kk]) shared++;
+      if (shared >= 4) return true;
+    }
+    return false;
+  }
+
+  function extractPdf(arrayBuffer, onProgress) {
+    if (!global.pdfjsLib) return Promise.reject(new Error('PDF.js not loaded (vendor/pdf.min.js missing).'));
+    var pdfjsLib = global.pdfjsLib;
+    // Use the main-thread worker handler that vendor/pdf.worker.min.js registers as
+    // globalThis.pdfjsWorker. This avoids fetching/instantiating a Worker, which
+    // browsers block on file:// URLs.
+    try {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+    } catch (e) { /* ignore */ }
+
+    return pdfjsLib.getDocument({
+      data: new Uint8Array(arrayBuffer),
+      isEvalSupported: false,
+      useSystemFonts: true
+    }).promise.then(function (pdf) {
+      var pageTexts = [], pagesItems = [];
+      var chain = Promise.resolve();
+      var numPages = pdf.numPages;
+      for (var p = 1; p <= numPages; p++) {
+        (function (pageNum) {
+          chain = chain.then(function () {
+            return pdf.getPage(pageNum).then(function (page) {
+              return page.getTextContent().then(function (tc) {
+                var items = tc.items || [];
+                pagesItems.push(items);
+                var lines = groupLines(items);
+                pageTexts.push(lines.map(lineToText).filter(Boolean).join('\n'));
+                if (onProgress) onProgress(pageNum / numPages);
+              });
+            });
+          });
+        })(p);
+      }
+      return chain.then(function () {
+        var text = pageTexts.join('\n\n');
+        var chars = text.replace(/\s/g, '').length;
+        return {
+          text: text,
+          meta: {
+            kind: 'pdf',
+            pages: numPages,
+            chars: chars,
+            charPerPage: numPages ? Math.round(chars / numPages) : 0,
+            columns: detectColumns(pagesItems),
+            scanned: numPages > 0 && (chars / numPages) < 60,
+            tables: null,
+            images: null,
+            notes: []
+          }
+        };
+      }).then(function (r) { try { pdf.destroy(); } catch (e) {} return r; });
+    });
+  }
+
+  function extractDocx(arrayBuffer) {
+    if (!global.mammoth) return Promise.reject(new Error('Mammoth.js not loaded (vendor/mammoth.browser.min.js missing).'));
+    return global.mammoth.convertToHtml({ arrayBuffer: arrayBuffer }).then(function (res) {
+      var html = res.value || '';
+      var holder = global.document.createElement('div');
+      holder.innerHTML = html
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(p|li|h[1-6]|tr)>/gi, '\n');
+      var text = holder.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+
+      var probe = global.document.createElement('div');
+      probe.innerHTML = html;
+      var tables = probe.querySelectorAll('table').length;
+      var images = probe.querySelectorAll('img').length;
+
+      var notes = [];
+      var msgs = (res.messages || []).filter(function (m) { return m.type === 'warning' || m.type === 'error'; });
+      if (msgs.length) notes.push('Parser reported ' + msgs.length + ' unsupported element(s) — content inside text boxes or shapes may be invisible to an ATS.');
+
+      return {
+        text: text,
+        meta: {
+          kind: 'docx',
+          pages: null,
+          chars: text.replace(/\s/g, '').length,
+          charPerPage: null,
+          columns: false,
+          scanned: false,
+          tables: tables,
+          images: images,
+          notes: notes
+        }
+      };
+    });
+  }
+
+  function extractTxt(buf) {
+    var text = new TextDecoder('utf-8').decode(buf);
+    return Promise.resolve({
+      text: text,
+      meta: { kind: 'txt', pages: null, chars: text.replace(/\s/g, '').length, charPerPage: null, columns: false, scanned: false, tables: null, images: null, notes: [] }
+    });
+  }
+
+  function extractFile(file, onProgress) {
+    var name = (file.name || '').toLowerCase();
+    if (/\.pdf$/.test(name)) return readArrayBuffer(file).then(function (b) { return extractPdf(b, onProgress); });
+    if (/\.docx$/.test(name)) return readArrayBuffer(file).then(function (b) { return extractDocx(b); });
+    if (/\.(txt|md|text)$/.test(name)) return readArrayBuffer(file).then(extractTxt);
+    if (/\.doc$/.test(name)) {
+      return Promise.reject(new Error('Legacy .doc files cannot be read reliably. Open it in Word and "Save As" PDF or .docx first — most ATS systems reject .doc anyway.'));
+    }
+    if (/\.(rtf|pages|odt)$/.test(name)) {
+      return Promise.reject(new Error('Unsupported format. Export to PDF or .docx (Word: File → Save As). RTF/Pages/ODT are poorly supported by ATS parsers.'));
+    }
+    return Promise.reject(new Error('Unsupported file type. Use PDF, DOCX or TXT.'));
+  }
+
+  function readArrayBuffer(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(fr.result); };
+      fr.onerror = function () { reject(new Error('Could not read the file.')); };
+      fr.readAsArrayBuffer(file);
+    });
+  }
+
+  /* ------------------------------------------------------------------
+     4. Keyword extraction from the job description
+     ------------------------------------------------------------------ */
+
+  var JD_PREFERRED = /(preferred|nice\s*to\s*have|good\s*to\s*have|bonus|plus|desired|added\s*advantage|advantageous)/i;
+  var JD_HEADING = /^[A-Z][A-Za-z ,\/&()-]{0,55}$/;
+
+  function isHeading(line) {
+    var t = line.trim();
+    if (!t || t.length > 60) return false;
+    if (!JD_HEADING.test(t)) return false;
+    return /:|^[A-Z ]{4,}$/.test(t) || t.split(' ').length <= 6;
+  }
+
+  function extractJdKeywords(jdText) {
+    var lines = String(jdText || '').split(/\r?\n/);
+    var normFull = normalize(jdText);
+    var found = Object.create(null);
+    var order = [];
+
+    function add(term, alias, kind, weight) {
+      var key = term.toLowerCase();
+      if (!found[key]) {
+        found[key] = { term: term, kind: kind, weight: weight, aliases: [alias] };
+        order.push(key);
+      } else {
+        if (found[key].aliases.indexOf(alias) === -1) found[key].aliases.push(alias);
+        if (weight > found[key].weight) found[key].weight = weight;
+      }
+    }
+
+    // 4a. Skill dictionary hits
+    for (var i = 0; i < SKILLS.length; i++) {
+      var entry = SKILLS[i];
+      var aliases = entry.slice(1).concat([entry[0]]);
+      for (var j = 0; j < aliases.length; j++) {
+        var c = countPhrase(normFull, aliases[j]);
+        if (c > 0) {
+          var preferred = false;
+          if (c > 0) preferred = appearsInPreferredSection(lines, aliases[j]);
+          add(entry[0], aliases[j], 'skill', preferred ? 1.5 : 3);
+          break;
+        }
+      }
+    }
+
+    // Words that survive 4a, tokenised — used to suppress fragments like
+    // "BI" (from Power BI) or "tables" (from Pivot Tables) as standalone terms.
+    var claimed = Object.create(null);
+    function claimFrom(term) {
+      var t = words(term);
+      for (var q = 0; q < t.length; q++) claimed[t[q]] = 1;
+    }
+    for (var ck in found) claimFrom(ck);
+
+    // Generic posting filler — never worth a keyword slot on its own
+    var FILLER = new Set(('shared services knowledge process processes business support ability executive senior junior lead manager engineer analyst specialist consultant officer intern trainee position opportunity growth environment excellent strong good great various multiple new other similar related relevant preferred required desired responsibilities requirement requirements years experience working work team teams company companies etc also plus').split(' '));
+
+    // 4b. Acronyms / capitalised technologies not in the dictionary
+    var acroRe = /\b([A-Z][A-Za-z0-9]{1,9}(?:[+#][+#]?)?)\b/g;
+    var stopAcro = new Set(['The', 'This', 'That', 'Our', 'You', 'Your', 'We', 'And', 'For', 'With', 'All', 'Any', 'New', 'Job', 'Role', 'Team', 'Will', 'Must', 'Have', 'About', 'From', 'They', 'Their', 'Plus', 'Work', 'Years', 'Year', 'Day', 'Days', 'Per', 'Not', 'But', 'Are', 'Who', 'What', 'When', 'Where', 'How', 'Can', 'May', 'Its', 'It', 'In', 'On', 'At', 'As', 'Be', 'Is', 'To', 'Of', 'Or', 'If']);
+    var seenAcro = Object.create(null);
+    var m;
+    while ((m = acroRe.exec(jdText)) !== null) {
+      var w = m[1];
+      if (w.length < 2 || stopAcro.has(w)) continue;
+      if (!/[A-Z]{2,}|[\d]/.test(w) && w[0] !== w[0].toUpperCase()) continue;
+      var isAcro = /^[A-Z0-9+#.\/]{2,10}$/.test(w) || /[A-Z].*[A-Z]/.test(w) || /[+#]/.test(w);
+      if (!isAcro) continue;
+      if (seenAcro[w]) continue;
+      seenAcro[w] = 1;
+      var lk = w.toLowerCase();
+      if (found[lk] || claimed[lk] || FILLER.has(lk)) continue;
+      add(w, w, 'acronym', appearsInPreferredSection(lines, w) ? 1.2 : 2);
+      claimFrom(w);
+    }
+
+    // 4c. Frequent meaningful terms (low weight, capped)
+    var tokens = words(jdText);
+    var freq = Object.create(null);
+    for (var t = 0; t < tokens.length; t++) {
+      var tok = tokens[t];
+      if (tok.length < 4 || STOP.has(tok) || FILLER.has(tok) || claimed[tok]) continue;
+      if (/^\d+$/.test(tok)) continue;
+      freq[tok] = (freq[tok] || 0) + 1;
+    }
+    var ranked = Object.keys(freq)
+      .filter(function (k) { return freq[k] >= 2 && !found[k]; })
+      .sort(function (a, b) { return freq[b] - freq[a]; })
+      .slice(0, 8);
+    for (var r = 0; r < ranked.length; r++) add(ranked[r], ranked[r], 'term', 0.5);
+
+    return order.map(function (k) { return found[k]; });
+  }
+
+  function appearsInPreferredSection(lines, phrase) {
+    var preferred = false;
+    var needle = normalize(phrase);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (isHeading(line)) {
+        if (JD_PREFERRED.test(line)) preferred = true;
+        else if (/requirement|responsibilit|qualification|skills|experience|what you|about the role|must/i.test(line)) preferred = false;
+      }
+      if (needle && normalize(line).indexOf(needle) !== -1) return preferred;
+    }
+    return false;
+  }
+
+  /* ------------------------------------------------------------------
+     5. Resume checks
+     ------------------------------------------------------------------ */
+
+  function detectSections(resumeText) {
+    var lines = String(resumeText || '').split(/\r?\n/);
+    var hits = {};
+    for (var i = 0; i < lines.length; i++) {
+      var raw = lines[i].trim();
+      if (!raw || raw.length > 60) continue;
+      var clean = raw.replace(/^[\-\u2022\u25AA\u25CF\u00B7*•]+\s*/, '').replace(/:.*$/, '');
+      for (var s = 0; s < SECTION_DEFS.length; s++) {
+        if (!hits[SECTION_DEFS[s].key] && SECTION_DEFS[s].re.test(clean)) hits[SECTION_DEFS[s].key] = { line: i, heading: clean };
+      }
+    }
+    return hits;
+  }
+
+  function sectionText(resumeText, sections, key) {
+    var lines = String(resumeText || '').split(/\r?\n/);
+    var order = SECTION_DEFS.map(function (s) { return s.key; });
+    var start = sections[key] ? sections[key].line : -1;
+    if (start < 0) return '';
+    var end = lines.length;
+    for (var i = start + 1; i < lines.length; i++) {
+      var raw = lines[i].trim();
+      if (!raw || raw.length > 60) continue;
+      var clean = raw.replace(/^[\-\u2022\u25AA\u25CF\u00B7*•]+\s*/, '').replace(/:.*$/, '');
+      var matched = false;
+      for (var s = 0; s < SECTION_DEFS.length; s++) {
+        if (order[s] !== key && SECTION_DEFS[s].re.test(clean)) { matched = true; break; }
+      }
+      if (matched) { end = i; break; }
+    }
+    return lines.slice(start + 1, end).join('\n');
+  }
+
+  function analyze(jdText, resumeText, meta) {
+    meta = meta || {};
+    var resumeNorm = normalize(resumeText);
+    var resumeTokens = stemAll(words(resumeText));
+    var jdKeywords = extractJdKeywords(jdText);
+
+    /* ---- keyword match (60) ---- */
+    var totalW = 0, gotW = 0;
+    var matched = [], missing = [], requiredMissing = [];
+    for (var i = 0; i < jdKeywords.length; i++) {
+      var kw = jdKeywords[i];
+      totalW += kw.weight;
+      var hit = false;
+      for (var a = 0; a < kw.aliases.length && !hit; a++) {
+        if (hasPhrase(resumeTokens, kw.aliases[a])) hit = true;
+      }
+      if (!hit) hit = countPhrase(resumeNorm, kw.term) > 0;
+      if (hit) {
+        gotW += kw.weight;
+        matched.push(kw);
+      } else {
+        missing.push(kw);
+        if (kw.kind === 'skill' && kw.weight >= 2.5) requiredMissing.push(kw);
+      }
+    }
+    var coverage = totalW > 0 ? gotW / totalW : 0;
+    var keywordScore = totalW > 0 ? coverage * 60 : 0;
+
+    /* ---- structure (25) ---- */
+    var sections = detectSections(resumeText);
+    var structure = [];
+    var structScore = 0;
+
+    function addCheck(label, ok, why, pts, level) {
+      structure.push({ label: label, ok: ok, why: why, pts: pts, level: level || (ok ? 'yes' : 'no') });
+      if (ok) structScore += pts;
+    }
+
+    var email = (String(resumeText).match(/[\w.+-]+@[\w-]+\.[\w.]{2,}/) || [null])[0];
+    var phone = (String(resumeText).match(/(\+\d{1,3}[\s-]?)?(\(?\d{2,5}\)?[\s-]?)\d{3}[\s-]?\d{3,4}/) || [null])[0];
+    var linkedin = /linkedin\.com\/in\/[A-Za-z0-9\-_%]+/i.test(resumeText);
+    var location = /\b[A-Z][a-z]{2,},\s?[A-Z][a-z]{2,}\b/.test(resumeText) || /\b(remote|hybrid)\b/i.test(resumeText);
+
+    addCheck('Email address', !!email, email ? email : 'No email found — parsers use this as the record key.', 3);
+    addCheck('Phone number', !!phone, phone ? String(phone).trim() : 'No parsable phone number found (use digits with a country code).', 2.5);
+    addCheck('LinkedIn profile', linkedin, linkedin ? 'Found' : 'Optional, but recruiters look for it.', 2);
+    addCheck('Location (City, State)', location, location ? 'Found' : 'Add "City, State" near your name — location filters silently drop resumes without it.', 1.5);
+
+    for (var si = 0; si < SECTION_DEFS.length; si++) {
+      var def = SECTION_DEFS[si];
+      var present = !!sections[def.key];
+      addCheck(def.label + ' section', present,
+        present ? 'Detected heading "' + sections[def.key].heading + '"' : 'No standard "' + def.label + '" heading detected.',
+        def.pts);
+    }
+
+    var expText = sectionText(resumeText, sections, 'experience') || resumeText;
+    var metrics = countMatches(expText, /(\d+\s?%|\$\s?\d|₹\s?\d|€\s?\d|\b\d+([.,]\d+)?\s?(x|k|m|bn|million|billion|lakh|crore|cr)\b|\b\d{1,3}(,\d{3})+\b|\b\d{2,}(\+)?\b)/gi);
+    addCheck('Quantified achievements', metrics >= 3,
+      metrics >= 3 ? metrics + ' measurable results found' : (metrics ? 'Only ' + metrics + ' measurable result(s) — aim for 3+' : 'No numbers, %, or money amounts found in your experience bullets.'),
+      2, metrics >= 3 ? 'yes' : (metrics ? 'warn' : 'no'));
+
+    var dateRanges = countMatches(resumeText, /\b(19|20)\d{2}\s*(-|–|to)\s*((19|20)\d{2}|present|current|now)\b/gi);
+    addCheck('Dated employment history', dateRanges >= 2,
+      dateRanges >= 2 ? dateRanges + ' date ranges found' : 'Fewer than 2 "2021 - 2024" style ranges — parsers read dates to build your timeline.', 2,
+      dateRanges >= 2 ? 'yes' : 'warn');
+
+    var verbs = 0;
+    var seenVerbs = Object.create(null);
+    var rt = words(resumeText);
+    for (var v = 0; v < rt.length; v++) {
+      if (ACTION_VERBS.has(rt[v]) && !seenVerbs[rt[v]]) { seenVerbs[rt[v]] = 1; verbs++; }
+    }
+    addCheck('Strong action verbs', verbs >= 8,
+      verbs >= 8 ? verbs + ' distinct action verbs' : 'Only ' + verbs + ' action verbs — start bullets with built, led, reduced, delivered…',
+      2, verbs >= 8 ? 'yes' : 'warn');
+
+    structScore = Math.min(25, structScore);
+
+    /* ---- format / parser safety (15) ---- */
+    var format = [];
+    var fmt = 15;
+
+    function flag(level, title, detail, cost) {
+      format.push({ level: level, title: title, detail: detail });
+      fmt -= cost;
+    }
+
+    var wordCount = words(resumeText).length;
+    var pageCount = meta.pages || null;
+
+    if (meta.scanned) {
+      flag('high', 'Scanned / image-only PDF', 'Almost no selectable text was found. An ATS reads zero keywords from this file. Export a text-based PDF from Word/Google Docs instead of scanning.', 8);
+    }
+    if (meta.columns) {
+      flag('high', 'Multi-column layout detected', 'Text runs in side-by-side columns. Parsers read left-to-right and will interleave your columns into garbled sentences. Use one column.', 3);
+    }
+    if (meta.tables && meta.tables > 0) {
+      flag('high', 'Table detected', 'The document contains ' + meta.tables + ' table(s). Most ATS engines drop or scramble table content. Convert to plain paragraphs and hyphen bullets.', 3);
+    }
+    if (meta.images && meta.images > 2) {
+      flag('med', meta.images + ' embedded images', 'Images carry no text for the parser. Keep at most a small logo/photo, or remove it entirely.', 1);
+    }
+    if (pageCount && pageCount > 2) {
+      flag('med', pageCount + ' pages long', 'Recruiters and parsers prefer 1–2 pages. Trim older roles to responsibilities that match this job.', 2);
+    }
+    if (!pageCount && wordCount > 1100) {
+      flag('med', wordCount + ' words', 'That is roughly 3+ pages. Trim to 350–900 words (1–2 pages).', 2);
+    }
+    if (wordCount && wordCount < 150) {
+      flag('med', 'Very little text (' + wordCount + ' words)', 'A resume this thin rarely covers the job description. Aim for 350–900 words.', 2);
+    }
+    var oddBullets = countMatches(resumeText, /[\u25AA\u25CF\u25BA\u25C6\u2756\u27A2\u27B6\u27A4\u2739\u273F\u2740\u2741\u2742\u25E6\u25D8\u25D9]/g);
+    if (oddBullets > 3) {
+      flag('low', 'Unusual bullet characters', oddBullets + ' decorative bullets found. Use plain "-" or "•" bullets; exotic glyphs can turn into "?" or break the line.', 1);
+    }
+    var capsLines = String(resumeText).split(/\r?\n/).filter(function (l) {
+      var t = l.trim();
+      return t.length > 45 && t === t.toUpperCase() && /[A-Z]/.test(t);
+    }).length;
+    if (capsLines >= 3) {
+      flag('low', 'Long all-caps blocks', capsLines + ' lines are entirely upper-case. Screeners read that as shouting and some parsers mis-detect it as a heading.', 1);
+    }
+    var pipeChars = countMatches(resumeText, /[|│¦]/g);
+    if (pipeChars > 6) {
+      flag('low', 'Pipe/box-drawing characters', pipeChars + ' found — a sign of columns or a table. They often break line reconstruction.', 1);
+    }
+    if (meta.kind === 'docx' && meta.notes && meta.notes.length) {
+      flag('low', 'DOCX had unsupported elements', meta.notes.join(' '), 1);
+    }
+
+    // keyword stuffing
+    var density = wordCount ? (matched.reduce(function (acc, k) { return acc + countPhrase(resumeNorm, k.term); }, 0) / wordCount) : 0;
+    if (density > 0.09) {
+      flag('low', 'Possible keyword stuffing', 'Keyword density is ' + Math.round(density * 100) + '%. Modern parsers rank natural sentences higher than keyword walls.', 1);
+    }
+    fmt = Math.max(0, Math.min(15, fmt));
+    if (!format.length) {
+      format.push({ level: 'good', title: 'Clean, parser-friendly structure', detail: 'No layout red flags detected: readable text, single flow, standard headings.' });
+    }
+
+    /* ---- totals ---- */
+    var total = Math.round(keywordScore + structScore + fmt);
+    total = Math.max(0, Math.min(100, total));
+    var grade = total >= 90 ? 'A' : total >= 80 ? 'B+' : total >= 70 ? 'B' : total >= 60 ? 'C' : total >= 45 ? 'D' : 'F';
+    var verdictTone = total >= 80 ? 'ok' : total >= 60 ? 'warn' : 'bad';
+    var verdict = total >= 80
+      ? 'Strong match — this resume should clear keyword screening for this role.'
+      : total >= 60
+        ? 'Decent match. Tighten the missing keywords and the flagged sections and you are in the shortlist range.'
+        : 'Weak match. The gaps below are the reason — fix the high-priority items first, then re-run.';
+
+    /* ---- suggestions ---- */
+    var suggestions = [];
+    if (requiredMissing.length) {
+      suggestions.push({
+        level: 'high',
+        title: 'Add ' + requiredMissing.length + ' missing core skill' + (requiredMissing.length > 1 ? 's' : ''),
+        detail: requiredMissing.slice(0, 14).map(function (k) { return k.term; }).join(', ') + (requiredMissing.length > 14 ? '…' : '') + '. Put each in your Skills line and, ideally, inside a bullet that says what you did with it.'
+      });
+    }
+    if (coverage < 0.6 && totalW > 0) {
+      suggestions.push({ level: 'high', title: 'Keyword coverage is ' + Math.round(coverage * 100) + '%', detail: 'Mirror the job posting\'s own wording for the skills you genuinely have — parsers match terms, not synonyms.' });
+    }
+    if (metrics < 3) {
+      suggestions.push({ level: 'med', title: 'Add measurable outcomes', detail: 'Rewrite 3 bullets as "Did X using Y, which cut Z by 22%". Numbers survive both ATS scoring and human skim-reading.' });
+    }
+    if (!sections.experience) {
+      suggestions.push({ level: 'high', title: 'Add a "Work Experience" heading', detail: 'Parsers segment the resume by standard headings. "Where I\'ve Been" reads as one long unknown block.' });
+    }
+    if (!sections.skills) {
+      suggestions.push({ level: 'med', title: 'Add a "Skills" section', detail: 'A short skills block is the highest-signal area for keyword matching — 12–20 terms from the posting.' });
+    }
+    if (!email || !phone) {
+      suggestions.push({ level: 'high', title: 'Fix contact details', detail: 'Email and phone must be plain text at the top of page 1 — never in a header/footer, text box, or image.' });
+    }
+    if (meta.columns || (meta.tables && meta.tables > 0)) {
+      suggestions.push({ level: 'high', title: 'Rebuild the layout in a single column', detail: 'Tables, columns, and sidebars are the single biggest cause of garbled ATS parses. Check the "What the ATS sees" tab to confirm the text survives.' });
+    }
+    if (meta.scanned) {
+      suggestions.push({ level: 'high', title: 'Export a real text PDF', detail: 'In Word: File → Save As → PDF (not "Print to PDF" from a scan). Then re-run this check.' });
+    }
+    if (contentGaps(matched, jdKeywords)) {
+      suggestions.push({ level: 'med', title: 'Use the job\'s exact job title', detail: 'Recruiters search by title. If the posting says "Accounts Executive", do not label yourself "Finance Ninja".' });
+    }
+    if (!suggestions.length) {
+      suggestions.push({ level: 'good', title: 'Nothing blocking', detail: 'Formatting, sections, and keyword coverage all look healthy for this posting. Tailor two bullets per application to stay sharp.' });
+    }
+
+    var genericName = false;
+
+    return {
+      total: total,
+      grade: grade,
+      verdict: verdict,
+      verdictTone: verdictTone,
+      subs: [
+        { key: 'keywords', label: 'Keyword match', value: Math.round(keywordScore), max: 60 },
+        { key: 'structure', label: 'Sections & content', value: Math.round(structScore), max: 25 },
+        { key: 'format', label: 'Format safety', value: Math.round(fmt), max: 15 }
+      ],
+      keywords: {
+        matched: matched,
+        missing: missing,
+        requiredMissing: requiredMissing,
+        coverage: coverage,
+        totalTerms: jdKeywords.length
+      },
+      structure: structure,
+      format: format,
+      suggestions: suggestions,
+      stats: {
+        words: wordCount,
+        pages: pageCount,
+        chars: (String(resumeText).match(/\S/g) || []).length,
+        metrics: metrics,
+        dateRanges: dateRanges,
+        verbs: verbs,
+        email: email,
+        phone: phone,
+        linkedin: linkedin,
+        jdWords: words(jdText).length,
+        kind: meta.kind || 'text'
+      },
+      text: resumeText
+    };
+  }
+
+  // Does the resume reuse the posting's title-ish phrasing?
+  function contentGaps(matched, all) {
+    var hasTitle = matched.some(function (k) { return /manager|engineer|developer|analyst|executive|specialist|consultant|designer|accountant|officer/i.test(k.term); });
+    return !hasTitle && all.length > 8;
+  }
+
+  /* ------------------------------------------------------------------
+     6. Rendering
+     ------------------------------------------------------------------ */
+
+  function esc(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function toneColor(tone) {
+    return tone === 'ok' ? 'var(--ok)' : tone === 'warn' ? 'var(--warn)' : 'var(--bad)';
+  }
+
+  function ringHtml(total) {
+    var r = 52, c = 2 * Math.PI * r;
+    var tone = total >= 80 ? 'ok' : total >= 60 ? 'warn' : 'bad';
+    var off = c * (1 - total / 100);
+    return '<div class="ring">'
+      + '<svg width="116" height="116" viewBox="0 0 120 120">'
+      + '<circle class="ring-track" cx="60" cy="60" r="' + r + '" fill="none" stroke-width="9"/>'
+      + '<circle class="ring-fill" cx="60" cy="60" r="' + r + '" fill="none" stroke-width="9" stroke="' + toneColor(tone) + '" '
+      + 'stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + c.toFixed(1) + '" data-target="' + off.toFixed(1) + '"/>'
+      + '</svg>'
+      + '<div class="ring-text"><div><div class="ring-score">' + total + '</div><div class="ring-sub">/ 100</div></div></div>'
+      + '</div>';
+  }
+
+  function chipList(list, cls, limit) {
+    if (!list.length) return '<p class="muted small">None.</p>';
+    var shown = limit ? list.slice(0, limit) : list;
+    var html = shown.map(function (k) { return '<span class="chip ' + cls + '">' + esc(k.term || k) + '</span>'; }).join('');
+    if (limit && list.length > limit) html += '<span class="chip">+' + (list.length - limit) + ' more</span>';
+    return html;
+  }
+
+  function renderReport(rep, fileName) {
+    var s = rep.stats;
+    var html = '';
+
+    html += '<div class="score-head">'
+      + ringHtml(rep.total)
+      + '<div class="score-meta">'
+      + '<span class="grade-chip" style="background:' + (rep.total >= 80 ? 'var(--ok-soft)' : rep.total >= 60 ? 'var(--warn-soft)' : 'var(--bad-soft)')
+      + ';color:' + toneColor(rep.verdictTone) + '">Grade ' + esc(rep.grade) + '</span>'
+      + '<h2>' + (rep.total >= 80 ? 'Strong match' : rep.total >= 60 ? 'Needs a pass' : 'High risk of rejection') + '</h2>'
+      + '<p class="verdict">' + esc(rep.verdict) + '</p>'
+      + '<div class="subscores">'
+      + rep.subs.map(function (sub) {
+        var w = (sub.value / sub.max) * 100;
+        var tone = w >= 75 ? 'var(--ok)' : w >= 45 ? 'var(--warn)' : 'var(--bad)';
+        return '<div class="sub"><span class="sub-label">' + esc(sub.label) + '</span>'
+          + '<span class="sub-track"><span class="sub-fill" style="width:' + w.toFixed(1) + '%;background:' + tone + '"></span></span>'
+          + '<span class="sub-val">' + sub.value + ' / ' + sub.max + '</span></div>';
+      }).join('')
+      + '</div></div></div>';
+
+    html += '<div class="kpi">'
+      + '<div><b>' + Math.round(rep.keywords.coverage * 100) + '%</b><span>Keyword coverage</span></div>'
+      + '<div><b>' + rep.keywords.missing.length + '</b><span>Missing terms</span></div>'
+      + '<div><b>' + s.words + '</b><span>Words</span></div>'
+      + '<div><b>' + (s.pages ? s.pages : '—') + '</b><span>Pages</span></div>'
+      + '<div><b>' + s.metrics + '</b><span>Quantified results</span></div>'
+      + '</div>';
+
+    // tabs
+    var missCount = rep.keywords.missing.length;
+    var warnCount = rep.format.filter(function (f) { return f.level !== 'good'; }).length;
+    html += '<div class="tabs" role="tablist">'
+      + '<button class="tab active" data-tab="keywords" role="tab">Keywords<span class="count">' + missCount + '</span></button>'
+      + '<button class="tab" data-tab="structure" role="tab">Sections<span class="count">' + rep.structure.filter(function (c) { return !c.ok; }).length + '</span></button>'
+      + '<button class="tab" data-tab="format" role="tab">Format<span class="count">' + warnCount + '</span></button>'
+      + '<button class="tab" data-tab="suggestions" role="tab">Fix list<span class="count">' + rep.suggestions.length + '</span></button>'
+      + '<button class="tab" data-tab="parse" role="tab">What the ATS sees</button>'
+      + '</div>';
+
+    // keywords pane
+    html += '<div class="tabpane" data-pane="keywords">';
+    html += '<div class="block"><h4>Missing from your resume <span class="rule"></span>' + missCount + '</h4>'
+      + '<p class="muted small" style="margin-bottom:8px">Terms the posting asks for that an ATS will not find in your file. Add the ones you actually have.</p>'
+      + '<div class="chips">' + chipList(rep.keywords.missing, 'miss', 60) + '</div></div>';
+    html += '<div class="block"><h4>Matched <span class="rule"></span>' + rep.keywords.matched.length + '</h4>'
+      + '<div class="chips">' + chipList(rep.keywords.matched, 'hit', 60) + '</div></div>';
+    if (rep.keywords.requiredMissing.length) {
+      html += '<div class="block"><h4>Priority gaps — core skills <span class="rule"></span></h4>'
+        + '<div class="chips">' + chipList(rep.keywords.requiredMissing, 'soft', 40) + '</div></div>';
+    }
+    html += '</div>';
+
+    // structure pane
+    html += '<div class="tabpane" data-pane="structure" hidden><div class="checks">';
+    html += rep.structure.map(function (c) {
+      var mark = c.level === 'yes' ? '\u2713' : c.level === 'warn' ? '!' : '\u2715';
+      var cls = c.level === 'yes' ? 'yes' : c.level === 'warn' ? 'warn' : 'no';
+      return '<div class="check"><span class="mark ' + cls + '">' + mark + '</span><span>' + esc(c.label)
+        + '<span class="why">' + esc(c.why) + '</span></span></div>';
+    }).join('');
+    html += '</div></div>';
+
+    // format pane
+    html += '<div class="tabpane" data-pane="format" hidden><div class="issues">';
+    html += rep.format.map(function (f) {
+      var cls = f.level === 'good' ? 'good' : f.level === 'high' ? 'high' : f.level === 'med' ? 'med' : 'low';
+      return '<div class="issue ' + cls + '"><span class="dot"></span><div><h5>' + esc(f.title) + '</h5><p>' + esc(f.detail) + '</p></div></div>';
+    }).join('');
+    html += '</div></div>';
+
+    // suggestions pane
+    html += '<div class="tabpane" data-pane="suggestions" hidden><div class="issues">';
+    html += rep.suggestions.map(function (f) {
+      var cls = f.level === 'good' ? 'good' : f.level === 'high' ? 'high' : f.level === 'med' ? 'med' : 'low';
+      return '<div class="issue ' + cls + '"><span class="dot"></span><div><h5>' + esc(f.title) + '</h5><p>' + esc(f.detail) + '</p></div></div>';
+    }).join('');
+    html += '</div></div>';
+
+    // parse preview
+    html += '<div class="tabpane" data-pane="parse" hidden>'
+      + '<p class="muted small" style="margin-bottom:8px">This is exactly the text an ATS extracts from your file. If the order looks scrambled or content is missing here, the complaint is real — fix the file, not the wording.</p>'
+      + '<div class="parse-preview">' + esc(rep.text) + '</div></div>';
+
+    html += '<div class="report-actions">'
+      + '<button class="ghost" id="btnCopy" type="button">Copy summary</button>'
+      + '<button class="ghost" id="btnDownload" type="button">Download report (.txt)</button>'
+      + '<button class="ghost" id="btnPrint" type="button">Print / save as PDF</button>'
+      + '</div>';
+
+    return html;
+  }
+
+  /* ------------------------------------------------------------------
+     7. UI wiring
+     ------------------------------------------------------------------ */
+
+  // Shared with bulk.js
+  global.ATS_ENGINE = {
+    analyze: analyze,
+    renderReport: renderReport,
+    extractFile: extractFile,
+    extractJdKeywords: extractJdKeywords,
+    detectSections: detectSections,
+    words: words,
+    normalize: normalize,
+    esc: esc
+  };
+
+  if (typeof document === 'undefined') {
+    global.__ATS__ = { analyze: analyze, extractJdKeywords: extractJdKeywords, normalize: normalize, detectSections: detectSections, words: words, stem: stem, hasPhrase: hasPhrase };
+    if (typeof module !== 'undefined' && module.exports) module.exports = global.__ATS__;
+    return;
+  }
+
+  var $ = function (sel) { return document.querySelector(sel); };
+  var state = { file: null, extraction: null, report: null, fileName: '' };
+
+  var elJd = $('#jd'), elResumeText = $('#resumeText'), elDrop = $('#drop'), elFileInput = $('#file');
+  var elFileInfo = $('#fileInfo'), elFileName = $('#fileName'), elFileMeta = $('#fileMeta');
+  var elAnalyze = $('#btnAnalyze'), elHint = $('#hint'), elResults = $('#results');
+  var elReport = $('#report'), elEmpty = $('#emptyState'), elJdCount = $('#jdCount');
+  var elProgress = $('#progress'), elProgressBar = $('#progressBar');
+
+  function wordCount(s) { return (String(s).match(/\S+/g) || []).length; }
+
+  function refreshGate() {
+    var jdOk = wordCount(elJd.value) >= 12;
+    var resOk = !!state.extraction || wordCount(elResumeText.value) >= 40;
+    elAnalyze.disabled = !(jdOk && resOk);
+    if (!jdOk && !resOk) elHint.textContent = 'Add a job description (a dozen words at least) and a resume to start.';
+    else if (!jdOk) elHint.textContent = 'Paste the job description — keywords come from it.';
+    else if (!resOk) elHint.textContent = 'Add a resume file, or paste the resume text.';
+    else elHint.textContent = 'Ready when you are.';
+  }
+
+  function setBusy(busy, p) {
+    if (!elProgress) return;
+    elProgress.hidden = !busy;
+    if (busy) elProgressBar.style.width = Math.round((p || 0) * 100) + '%';
+    else elProgressBar.style.width = '0%';
+  }
+
+  function handleFile(file) {
+    state.file = file;
+    state.extraction = null;
+    state.fileName = file.name;
+    elFileName.textContent = file.name;
+    elFileMeta.textContent = (file.size / 1024).toFixed(0) + ' KB · reading…';
+    elFileInfo.hidden = false;
+    setBusy(true, 0.05);
+    elHint.textContent = 'Reading ' + file.name + '…';
+
+    extractFile(file, function (p) { setBusy(true, p); })
+      .then(function (res) {
+        state.extraction = res;
+        var meta = res.meta;
+        var bits = [meta.kind.toUpperCase()];
+        if (meta.pages) bits.push(meta.pages + (meta.pages > 1 ? ' pages' : ' page'));
+        bits.push(wordCount(res.text) + ' words extracted');
+        if (meta.scanned) bits.push('looks scanned');
+        elFileMeta.textContent = bits.join(' · ');
+        if (meta.scanned || wordCount(res.text) < 30) {
+          elFileMeta.textContent += ' — almost no text could be read.';
+        }
+        refreshGate();
+      })
+      .catch(function (err) {
+        state.extraction = null;
+        elFileMeta.textContent = 'Could not read this file.';
+        elHint.textContent = err.message || String(err);
+        refreshGate();
+      })
+      .then(function () { setBusy(false); });
+  }
+
+  elDrop.addEventListener('click', function () { elFileInput.click(); });
+  elDrop.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); elFileInput.click(); } });
+  elFileInput.addEventListener('change', function () { if (elFileInput.files && elFileInput.files[0]) handleFile(elFileInput.files[0]); });
+
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    elDrop.addEventListener(ev, function (e) { e.preventDefault(); elDrop.classList.add('dragover'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    elDrop.addEventListener(ev, function (e) { e.preventDefault(); elDrop.classList.remove('dragover'); });
+  });
+  elDrop.addEventListener('drop', function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+  document.addEventListener('dragover', function (e) { e.preventDefault(); });
+  document.addEventListener('drop', function (e) { e.preventDefault(); });
+
+  // Paste anywhere on the page = load the file
+  window.addEventListener('paste', function (e) {
+    var t = e.target;
+    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return;
+    var items = e.clipboardData && e.clipboardData.files;
+    if (items && items[0]) { e.preventDefault(); handleFile(items[0]); }
+  });
+
+  $('#btnClearFile').addEventListener('click', function () {
+    state.file = null; state.extraction = null; state.fileName = '';
+    elFileInfo.hidden = true; elFileInput.value = '';
+    refreshGate();
+  });
+
+  elJd.addEventListener('input', function () {
+    elJdCount.textContent = wordCount(elJd.value) + ' words';
+    refreshGate();
+  });
+  elResumeText.addEventListener('input', function () {
+    state.extraction = null;
+    refreshGate();
+  });
+
+  elAnalyze.addEventListener('click', function () {
+    var jdText = elJd.value;
+    var resumeText = state.extraction ? state.extraction.text : elResumeText.value;
+    var meta = state.extraction ? state.extraction.meta : { kind: 'text' };
+    if (!wordCount(resumeText)) { elHint.textContent = 'The resume has no readable text.'; return; }
+
+    var rep = analyze(jdText, resumeText, meta);
+    rep.fileName = state.fileName;
+    state.report = rep;
+
+    elEmpty.hidden = true;
+    elReport.hidden = false;
+    elReport.innerHTML = renderReport(rep);
+    wireReport(rep);
+
+    // animate ring + bars
+    requestAnimationFrame(function () {
+      var ring = elReport.querySelector('.ring-fill');
+      if (ring) ring.style.strokeDashoffset = ring.getAttribute('data-target');
+    });
+
+    if (window.innerWidth < 980) elResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  function switchTab(name) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
+      t.classList.toggle('active', t.getAttribute('data-tab') === name);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.tabpane'), function (p) {
+      p.hidden = p.getAttribute('data-pane') !== name;
+    });
+  }
+
+  function wireReport(rep) {
+    Array.prototype.forEach.call(elReport.querySelectorAll('.tab'), function (t) {
+      t.addEventListener('click', function () { switchTab(t.getAttribute('data-tab')); });
+    });
+
+    var btnCopy = elReport.querySelector('#btnCopy');
+    if (btnCopy) btnCopy.addEventListener('click', function () { copyText(reportText(rep)); btnCopy.textContent = 'Copied'; });
+
+    var btnDl = elReport.querySelector('#btnDownload');
+    if (btnDl) btnDl.addEventListener('click', function () { downloadText('ats-report.txt', reportText(rep)); });
+
+    var btnPrint = elReport.querySelector('#btnPrint');
+    if (btnPrint) btnPrint.addEventListener('click', function () { window.print(); });
+  }
+
+  function reportText(rep) {
+    var L = [];
+    L.push('ATS RESUME CHECK');
+    L.push(new Date().toLocaleString());
+    if (rep.fileName) L.push('File: ' + rep.fileName);
+    L.push('');
+    L.push('SCORE: ' + rep.total + '/100  (grade ' + rep.grade + ')');
+    L.push(rep.verdict);
+    L.push('');
+    rep.subs.forEach(function (s) { L.push('  ' + s.label + ': ' + s.value + '/' + s.max); });
+    L.push('');
+    L.push('STATS: ' + rep.stats.words + ' words · ' + (rep.stats.pages || '?') + ' pages · ' + Math.round(rep.keywords.coverage * 100) + '% keyword coverage');
+    L.push('');
+    L.push('MISSING KEYWORDS (' + rep.keywords.missing.length + '):');
+    L.push('  ' + rep.keywords.missing.map(function (k) { return k.term; }).join(', '));
+    L.push('');
+    L.push('MATCHED (' + rep.keywords.matched.length + '):');
+    L.push('  ' + rep.keywords.matched.map(function (k) { return k.term; }).join(', '));
+    L.push('');
+    L.push('SECTIONS & CONTENT:');
+    rep.structure.forEach(function (c) {
+      L.push('  [' + (c.ok ? 'x' : (c.level === 'warn' ? '~' : ' ')) + '] ' + c.label + ' — ' + c.why);
+    });
+    L.push('');
+    L.push('FORMAT / PARSER WARNINGS:');
+    rep.format.forEach(function (f) { L.push('  - ' + f.title + ': ' + f.detail); });
+    L.push('');
+    L.push('FIX LIST:');
+    rep.suggestions.forEach(function (f, i) { L.push('  ' + (i + 1) + '. ' + f.title + ' — ' + f.detail); });
+    L.push('');
+    L.push('Generated offline by ATS Resume Checker.');
+    return L.join('\n');
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(function () { legacyCopy(text); });
+    } else legacyCopy(text);
+  }
+
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+
+  function downloadText(name, text) {
+    var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+
+  // (Load-sample button removed per user request.)
+
+  $('#btnReset').addEventListener('click', function () {
+    // One Reset button in the top-right: it clears whichever page is showing.
+    if (!$('#view-bulk').hidden && global.ATS_BULK && global.ATS_BULK.reset) { global.ATS_BULK.reset(); return; }
+    elJd.value = ''; elResumeText.value = '';
+    elJdCount.textContent = '0 words';
+    $('#btnClearFile').click();
+    state.report = null;
+    elReport.hidden = true; elEmpty.hidden = false;
+    elFileInfo.hidden = true;
+    refreshGate();
+  });
+
+  // ---- top-level view switch (single / bulk) ----
+  function showView(name) {
+    Array.prototype.forEach.call(document.querySelectorAll('.vtab'), function (b) {
+      b.classList.toggle('active', b.getAttribute('data-view') === name);
+    });
+    $('#view-single').hidden = name !== 'single';
+    $('#view-bulk').hidden = name !== 'bulk';
+    if (name === 'bulk' && global.ATS_BULK && global.ATS_BULK.onShow) global.ATS_BULK.onShow();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.vtab'), function (b) {
+    b.addEventListener('click', function () { showView(b.getAttribute('data-view')); });
+  });
+  global.ATS_SHOW_VIEW = showView;
+
+  /* ---------- best-effort: stop the mail server when the page closes ---------- */
+  window.addEventListener('beforeunload', function () {
+    try {
+      navigator.sendBeacon('http://127.0.0.1:8787/api/stop');
+    } catch (e) {
+      try { fetch('http://127.0.0.1:8787/api/stop', { method: 'POST', keepalive: true }); } catch (e2) { /* ignore */ }
+    }
+  });
+
+  refreshGate();
+
+})(typeof window !== 'undefined' ? window : globalThis);

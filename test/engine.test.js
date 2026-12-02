@@ -1,0 +1,70 @@
+/* Node test harness for the scoring engine. Run: node test/engine.test.js */
+const path = require('path');
+const ATS = require(path.join(__dirname, '..', 'app.js'));
+const S = require(path.join(__dirname, '..', 'samples.js'));
+
+let pass = 0, fail = 0;
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log('  PASS  ' + label); }
+  else { fail++; console.log('  FAIL  ' + label + (extra !== undefined ? '  -> ' + JSON.stringify(extra) : '')); }
+}
+
+console.log('\n== sample JD / resume ==');
+const rep = ATS.analyze(S.jd, S.resume, { kind: 'docx', pages: null, tables: 0, images: 0 });
+console.log('score', rep.total, 'grade', rep.grade);
+console.log('subs', rep.subs.map(s => s.label + '=' + s.value + '/' + s.max).join('  '));
+console.log('missing:', rep.keywords.missing.map(k => k.term).join(', ') || '(none)');
+console.log('matched:', rep.keywords.matched.map(k => k.term).join(', ') || '(none)');
+console.log('format:', rep.format.map(f => f.level + ':' + f.title).join(' | '));
+
+ok(rep.total > 0 && rep.total <= 100, 'score in range', rep.total);
+ok(rep.keywords.matched.length >= 8, 'matched >= 8 keywords', rep.keywords.matched.length);
+ok(rep.keywords.missing.some(k => /^SAP$/i.test(k.term)), 'SAP flagged missing (truly absent)', rep.keywords.missing.map(k => k.term));
+ok(!rep.keywords.missing.some(k => /^Tally/i.test(k.term)), 'Tally not flagged missing');
+ok(!rep.keywords.missing.some(k => /^GST$/i.test(k.term)), 'GST not flagged missing');
+ok(rep.structure.find(c => /Email/.test(c.label)).ok, 'email detected');
+ok(rep.structure.find(c => /Phone/.test(c.label)).ok, 'phone detected');
+ok(rep.structure.find(c => /Experience/.test(c.label)).ok, 'experience section detected');
+ok(rep.structure.find(c => /Education/.test(c.label)).ok, 'education section detected');
+ok(rep.structure.find(c => /Quantified/.test(c.label)).ok, 'quantified metrics detected');
+ok(rep.stats.metrics >= 3, 'metrics count >= 3', rep.stats.metrics);
+ok(rep.format.every(f => f.level !== 'high'), 'no high format flags on a clean docx');
+
+console.log('\n== empty / hostile inputs ==');
+const nothing = ATS.analyze('', '', {});
+ok(nothing.total === 0 || nothing.total < 20, 'empty input scores ~0', nothing.total);
+ok(nothing.keywords.totalTerms === 0, 'no JD terms on empty JD');
+
+const weak = ATS.analyze(S.jd, 'John\njohn@x.com\nI am a hard worker and a team player.', { kind: 'pdf', pages: 1, columns: true, scanned: false, tables: null });
+console.log('weak score', weak.total, weak.grade);
+ok(weak.total < 45, 'thin resume scores low', weak.total);
+ok(weak.format.some(f => /column/i.test(f.title)), 'multi-column flag raised');
+ok(weak.suggestions.some(s => /Work Experience|Skills/i.test(s.title)), 'suggests missing sections');
+
+const scanned = ATS.analyze(S.jd, '', { kind: 'pdf', pages: 2, scanned: true, charPerPage: 12, columns: false });
+ok(scanned.format.some(f => /scanned/i.test(f.title)), 'scanned PDF flag raised');
+
+const tabled = ATS.analyze(S.jd, S.resume, { kind: 'docx', tables: 3, images: 0 });
+ok(tabled.format.some(f => /table/i.test(f.title)), 'docx table flag raised');
+
+console.log('\n== keyword extraction ==');
+const kws = ATS.extractJdKeywords(S.jd).map(k => k.term);
+console.log('jd terms:', kws.join(', '));
+ok(kws.includes('Tally'), 'Tally extracted from JD');
+ok(kws.includes('GST'), 'GST extracted from JD');
+ok(kws.includes('SAP'), 'SAP extracted from JD');
+ok(kws.length >= 8 && kws.length <= 60, 'JD keyword count sane', kws.length);
+
+console.log('\n== stemming / phrase match ==');
+const toks = ATS.words('Managing reconciliations and audits').map(ATS.stem);
+ok(ATS.hasPhrase(toks, 'reconciliation'), 'stem: reconciliations -> reconciliation');
+ok(ATS.hasPhrase(toks, 'audit'), 'stem: audits -> audit');
+ok(ATS.hasPhrase(toks, 'manage'), 'stem: managing -> manage');
+
+console.log('\n== verdict tone thresholds ==');
+const hi = ATS.analyze(S.jd, S.resume + '\nSAP FICO, Power BI, Six Sigma, Lean, stakeholder management, communication skills, shared services', { kind: 'docx', tables: 0, images: 0 });
+console.log('boosted score', hi.total, hi.grade);
+ok(hi.total >= rep.total, 'adding missing keywords does not lower the score', [rep.total, hi.total]);
+
+console.log('\n' + pass + ' passed, ' + fail + ' failed');
+process.exit(fail ? 1 : 0);
