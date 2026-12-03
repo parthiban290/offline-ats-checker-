@@ -23,9 +23,9 @@ module.exports = async function handler(req, res) {
   const from = fromMatch ? fromMatch[1].trim() : rawFrom;
 
   const mode = brevo ? 'brevo' : resend ? 'resend' : smtp ? 'smtp' : 'none';
-  let message = 'Ready';
+  let message = 'Ready — enter the From email in the website before sending';
   if (!configured) {
-    message = 'No email provider configured (add BREVO_API_KEY + EMAIL_FROM in Vercel Environment Variables).';
+    message = 'No email provider configured (add BREVO_API_KEY in Vercel Environment Variables only).';
   }
 
   res.status(200).json({

@@ -122,21 +122,21 @@ Or push to GitHub and **Import Project** at vercel.com/new — Vercel auto-detec
 **Recommended — Brevo** (free tier, HTTPS, works reliably on Vercel):
 ```
 BREVO_API_KEY = xkeysib-xxxxxxxxxxxxxxxx
-EMAIL_FROM    = HR Team <hr@yourcompany.com>
-SENDER_NAME   = HR Team
+DRY_RUN       = true          # set to false when ready to send real mail
 ```
+Only the API key goes in Vercel. **The From email and sender name are entered by HR in the website** (in the Bulk screen → Emails panel) — they must be a sender verified in Brevo.
+
 Setup:
 1. Sign up free at https://www.brevo.com
 2. Verify your sender email or domain: https://app.brevo.com/settings/senders
 3. Create an API key (SMTP + marketing access): https://app.brevo.com/settings/keys/api
-4. Add the 3 variables above in Vercel, then redeploy
+4. Add the 2 variables above in Vercel, then redeploy
 
 **Or Resend**:
 ```
 RESEND_API_KEY = re_xxxxxxxxxxxx
-EMAIL_FROM     = HR Team <hr@yourcompany.com>
 ```
-Verify your domain first: https://resend.com/domains
+From email is also entered in the website; verify your domain first at https://resend.com/domains
 
 **Or SMTP**:
 ```

@@ -22,7 +22,9 @@
     tplSel: 'ats.bulk.tpl.selected',
     tplRej: 'ats.bulk.tpl.rejected',
     meta: 'ats.bulk.meta',
-    hrEmail: 'ats.bulk.hrEmail'
+    hrEmail: 'ats.bulk.hrEmail',
+    fromEmail: 'ats.bulk.fromEmail',
+    fromName: 'ats.bulk.fromName'
   };
 
   var DEFAULT_SELECTED = [
@@ -608,7 +610,10 @@
     if (!el) return;
     if (state.smtp.configured) {
       el.innerHTML = '<span style="color:var(--ok);font-weight:600">Email ready</span>'
-        + (state.smtp.from ? ' — sending as ' + esc(state.smtp.from) : '')
+        + (state.smtp.from ? ' — configured account: ' + esc(state.smtp.from) : '')
+        + (state.smtp.mode === 'brevo' || state.smtp.mode === 'resend'
+          ? ' — enter your verified sender email in From email below'
+          : '')
         + (state.smtp.dryRun ? ' <span style="color:var(--warn)">(DRY RUN — no mail leaves)</span>' : '') + '.';
       ban.innerHTML = '';
       ban.className = 'note';
@@ -664,11 +669,16 @@
   function sendViaSmtp() {
     var q = buildQueue().filter(function (m) { return isEmail(m.to); });
     if (!q.length) return;
+    if ((state.smtp.mode === 'brevo' || state.smtp.mode === 'resend') && !isEmail(($('#fromEmail').value || '').trim())) {
+      alert('Enter your verified Brevo sender email in the "From email" box first.');
+      $('#fromEmail').focus();
+      return;
+    }
 
     var missing = state.candidates.filter(function (c) { return !isEmail(c.email); });
     var lines = [
       '<h3>Send ' + q.length + ' email(s)?</h3>',
-      '<p class="muted small" style="margin:6px 0 14px">This sends real email through your local mail server. Read the check list first.</p>',
+      '<p class="muted small" style="margin:6px 0 14px">This sends real email through ' + esc(state.smtp.mode || 'the configured service') + '. Read the check list first.</p>',
       '<div class="issues">'
     ];
     lines.push('<div class="issue good"><span class="dot"></span><div><h5>' + q.length + ' ready to send</h5><p>'
@@ -690,7 +700,14 @@
     var unresolved = q.filter(function (m) { return /\{\{/.test(m.subject + m.body); }).length;
     if (unresolved) lines.push('<div class="issue high"><span class="dot"></span><div><h5>Unfilled placeholders</h5><p>' + unresolved + ' message(s) still contain {{…}} — they will be sent literally.</p></div></div>');
 
-    if (!missing.length && !dupes && !noSubj && !noBody && !unresolved) {
+    var fromEmail = ($('#fromEmail').value || '').trim();
+    var fromOk = isEmail(fromEmail);
+    var needsFrom = state.smtp.mode === 'brevo' || state.smtp.mode === 'resend';
+    if (needsFrom && !fromOk) {
+      lines.push('<div class="issue high"><span class="dot"></span><div><h5>From email missing</h5><p>Enter the email you verified in Brevo in the “From email (verified in Brevo)” box — otherwise sending will fail.</p></div></div>');
+    }
+
+    if (!missing.length && !dupes && !noSubj && !noBody && !unresolved && (!needsFrom || fromOk)) {
       lines.push('<div class="issue good"><span class="dot"></span><div><h5>Check list clean</h5><p>Every recipient has an address, subject and body.</p></div></div>');
     }
     lines.push('</div>');
@@ -718,7 +735,9 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         messages: q.map(function (m) { return { to: m.to, subject: m.subject, body: m.body }; }),
-        hrEmail: ($('#hrEmail').value || '').trim()
+        hrEmail: ($('#hrEmail').value || '').trim(),
+        fromEmail: ($('#fromEmail').value || '').trim(),
+        fromName: ($('#fromName').value || '').trim()
       })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
       .then(function (res) {
@@ -826,6 +845,8 @@
   });
 
   $('#hrEmail').addEventListener('input', function () { saveLS(LS.hrEmail, this.value.trim()); });
+  $('#fromEmail').addEventListener('input', function () { saveLS(LS.fromEmail, this.value.trim()); });
+  $('#fromName').addEventListener('input', function () { saveLS(LS.fromName, this.value.trim()); });
 
   $('#btnTemplates').addEventListener('click', openTemplates);
   $('#btnGenEmails').addEventListener('click', buildEmlZip);
@@ -873,6 +894,8 @@
     $('#threshold').value = t;
     $('#thVal').textContent = t;
     $('#hrEmail').value = loadLS(LS.hrEmail, '');
+    $('#fromEmail').value = loadLS(LS.fromEmail, '');
+    $('#fromName').value = loadLS(LS.fromName, '');
   })();
 
   global.ATS_BULK = {

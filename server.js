@@ -146,6 +146,15 @@ async function handleSend(req, res) {
   if (!messages.length) return json(res, 400, { error: 'No messages supplied' });
   if (messages.length > 500) return json(res, 400, { error: 'Refusing to send more than 500 messages in one batch' });
 
+  // Sender details come from the website, with .env as fallback.
+  const fromEmail = String(payload.fromEmail || '').trim();
+  const fromName = String(payload.fromName || '').trim();
+  const from = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fromEmail)
+    ? (fromName ? fromName + ' <' + fromEmail + '>' : fromEmail)
+    : SMTP.from;
+  const hrEmail = String(payload.hrEmail || '').trim();
+  const replyTo = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(hrEmail) ? hrEmail : SMTP.replyTo;
+
   const log = [];
   let sent = 0, failed = 0;
 
@@ -164,7 +173,7 @@ async function handleSend(req, res) {
       continue;
     }
     try {
-      await tx.sendMail({ from: SMTP.from, to, subject, text, replyTo: SMTP.replyTo || undefined });
+      await tx.sendMail({ from, to, subject, text, replyTo: replyTo || undefined });
       sent++;
       log.push({ to, ok: true });
     } catch (err) {

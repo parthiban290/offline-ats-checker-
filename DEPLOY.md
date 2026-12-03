@@ -30,15 +30,15 @@ Add these **one at a time**:
 | Key | Value | Environment |
 |-----|-------|-------------|
 | `BREVO_API_KEY` | `xkeysib-...` (your Brevo API key) | Production, Preview, Development |
-| `EMAIL_FROM` | `HR Team <hr@yourcompany.com>` | Production, Preview, Development |
-| `SENDER_NAME` | `HR Team` | Production, Preview, Development |
 | `DRY_RUN` | `true` | Production, Preview, Development |
+
+**Only these two variables are needed.** The From email and sender name are entered by HR in the website itself — do NOT add `EMAIL_FROM` or `SENDER_NAME` here.
 
 **Important:**
 - The `Key` field is the variable name (e.g. `BREVO_API_KEY`) — no quotes, no spaces.
 - The `Value` field is the secret (e.g. the long `xkeysib-...` string).
 - Select **all three environments** (Production / Preview / Development) using the checkboxes next to each variable, otherwise the deployed site won't see them.
-- The `<` and `>` in `EMAIL_FROM` are fine — type them exactly: `HR Team <hr@yourcompany.com>`
+- The **From email** and **Sender name** are NOT env variables — HR types them in the website before sending (must be a sender verified in Brevo).
 - These values are encrypted by Vercel and never shown to HR users.
 
 If you miss this step, go to **Project Settings → Environment Variables** after deploy, add them, then **Deployments → Redeploy** (with "Use existing source").
