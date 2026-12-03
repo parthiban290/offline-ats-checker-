@@ -18,19 +18,23 @@ module.exports = async function handler(req, res) {
   const smtp = !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
   const configured = brevo || resend || smtp;
 
-  const rawFrom = process.env.EMAIL_FROM || process.env.BREVO_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || '';
+  const rawFrom = process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || '';
   const fromMatch = /<([^>]+)>/.exec(rawFrom);
   const from = fromMatch ? fromMatch[1].trim() : rawFrom;
+  const fromName = process.env.BREVO_SENDER_NAME || process.env.SENDER_NAME || '';
 
   const mode = brevo ? 'brevo' : resend ? 'resend' : smtp ? 'smtp' : 'none';
-  let message = 'Ready — enter your HR name and email in the website before sending';
+  let message = 'Ready — sender is configured from environment variables';
   if (!configured) {
-    message = 'No email provider configured (add BREVO_API_KEY in Vercel Environment Variables only).';
+    message = 'No email provider configured (add BREVO_API_KEY in Vercel Environment Variables).';
+  } else if (brevo && !from) {
+    message = 'BREVO_SENDER_EMAIL is missing in Vercel Environment Variables.';
   }
 
   res.status(200).json({
-    configured,
+    configured: configured && (mode !== 'brevo' || !!from),
     from,
+    fromName,
     message,
     mode,
     dryRun: String(process.env.DRY_RUN || '').toLowerCase() === 'true'

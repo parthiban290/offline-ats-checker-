@@ -21,9 +21,7 @@
     threshold: 'ats.bulk.threshold',
     tplSel: 'ats.bulk.tpl.selected',
     tplRej: 'ats.bulk.tpl.rejected',
-    meta: 'ats.bulk.meta',
-    hrEmail: 'ats.bulk.hrEmail',
-    hrName: 'ats.bulk.hrName'
+    meta: 'ats.bulk.meta'
   };
 
   var DEFAULT_SELECTED = [
@@ -411,8 +409,8 @@
       first_name: name.split(/\s+/)[0] || name,
       role: m.role || defaultRole(),
       company: m.company || '',
-      sender: (global.document.querySelector('#hrName') || {}).value || m.sender || 'Recruitment Team',
-      hr_email: (global.document.querySelector('#hrEmail') || {}).value || m.hrEmail || '',
+      sender: m.sender || 'Recruitment Team',
+      hr_email: m.email || '',
       score: c ? String(c.score) : '',
       grade: c ? c.grade : ''
     };
@@ -547,22 +545,18 @@
     // Tell the user exactly why the send button is still grey.
     var reason = $('#sendReason');
     if (!reason) return;
-    var fromOk = isEmail(($('#hrEmail').value || '').trim());
     var msg = '';
     var cls = 'note';
     if (!state.screened || usable.length === 0) {
-      msg = 'Step 1: paste a job description, drop a ZIP, and click “Screen all resumes” — this button turns on once candidates with emails are listed.';
+      msg = 'Screen resumes first, then this button turns on.';
       cls = 'note';
     } else if (!state.smtp.configured) {
       msg = IS_LOCAL
         ? 'Email not ready: run start-email-server.bat (local mail server).'
-        : 'Email not ready: add BREVO_API_KEY in Vercel Environment Variables, then redeploy. Use “Build .eml files” meanwhile.';
-      cls = 'note';
-    } else if (!fromOk) {
-      msg = 'Almost ready: type your HR email above — it is used as the sender and receives replies.';
+        : 'Email not ready: add BREVO_API_KEY in Vercel, then redeploy.';
       cls = 'note';
     } else {
-      msg = 'Ready — click “Send outcome emails” to review and send ' + usable.length + ' email(s).';
+      msg = 'Ready — click “Send outcome emails”.';
       cls = 'note';
     }
     reason.textContent = msg;
@@ -633,9 +627,7 @@
     if (!el) return;
     if (state.smtp.configured) {
       el.innerHTML = '<span style="color:var(--ok);font-weight:600">Email ready</span>'
-        + (state.smtp.mode === 'brevo' || state.smtp.mode === 'resend'
-          ? ' — enter your HR name and email below; emails send using the saved template'
-          : (state.smtp.from ? ' — sending as ' + esc(state.smtp.from) : ''))
+        + (state.smtp.from ? ' — sender: ' + esc(state.smtp.from) : '')
         + (state.smtp.dryRun ? ' <span style="color:var(--warn)">(DRY RUN — no mail leaves)</span>' : '') + '.';
       ban.innerHTML = '';
       ban.className = 'note';
@@ -648,7 +640,7 @@
       } else {
         ban.innerHTML =
           '<b>Email sending is not configured yet.</b> Add <b>BREVO_API_KEY</b> in Vercel Environment Variables (Project Settings → Environment Variables → Production), then <b>Redeploy</b>.<br>'
-          + 'Enter your HR name and HR email in the website — they are used as the sender and receive replies.<br>'
+          + 'Also add <b>BREVO_SENDER_EMAIL</b> (verified in Brevo) and optionally <b>BREVO_SENDER_NAME</b>, then redeploy.<br>'
           + 'You can still use <b>Build .eml files (ZIP)</b> with no setup.<br>'
           + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check again</button>';
       }
@@ -692,11 +684,6 @@
   function sendViaSmtp() {
     var q = buildQueue().filter(function (m) { return isEmail(m.to); });
     if (!q.length) return;
-    if (!isEmail(($('#hrEmail').value || '').trim())) {
-      alert('Enter your HR email above — it is used as the sender and receives replies.');
-      $('#hrEmail').focus();
-      return;
-    }
 
     var missing = state.candidates.filter(function (c) { return !isEmail(c.email); });
     var lines = [
@@ -723,12 +710,7 @@
     var unresolved = q.filter(function (m) { return /\{\{/.test(m.subject + m.body); }).length;
     if (unresolved) lines.push('<div class="issue high"><span class="dot"></span><div><h5>Unfilled placeholders</h5><p>' + unresolved + ' message(s) still contain {{…}} — they will be sent literally.</p></div></div>');
 
-    var hrOk = isEmail(($('#hrEmail').value || '').trim());
-    if (!hrOk) {
-      lines.push('<div class="issue high"><span class="dot"></span><div><h5>HR email missing</h5><p>Enter your HR email above — it is used as the sender and receives replies.</p></div></div>');
-    }
-
-    if (!missing.length && !dupes && !noSubj && !noBody && !unresolved && hrOk) {
+    if (!missing.length && !dupes && !noSubj && !noBody && !unresolved) {
       lines.push('<div class="issue good"><span class="dot"></span><div><h5>Check list clean</h5><p>Every recipient has an address, subject and body.</p></div></div>');
     }
     lines.push('</div>');
@@ -755,9 +737,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        messages: q.map(function (m) { return { to: m.to, subject: m.subject, body: m.body }; }),
-        hrEmail: ($('#hrEmail').value || '').trim(),
-        hrName: ($('#hrName').value || '').trim()
+        messages: q.map(function (m) { return { to: m.to, subject: m.subject, body: m.body }; })
       })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
       .then(function (res) {
@@ -864,8 +844,7 @@
     if (state.screened) $('#bulkHint').textContent = 'Job description changed — click “Screen all resumes” to re-score everything.';
   });
 
-  $('#hrEmail').addEventListener('input', function () { saveLS(LS.hrEmail, this.value.trim()); });
-  $('#hrName').addEventListener('input', function () { saveLS(LS.hrName, this.value.trim()); });
+
 
   $('#btnTemplates').addEventListener('click', openTemplates);
   $('#btnGenEmails').addEventListener('click', buildEmlZip);
@@ -912,12 +891,46 @@
     var t = loadLS(LS.threshold, '60');
     $('#threshold').value = t;
     $('#thVal').textContent = t;
-    $('#hrEmail').value = loadLS(LS.hrEmail, '');
-    $('#hrName').value = loadLS(LS.hrName, '');
+
   })();
+
+  /* Send one outcome email from the single-check view.
+     Uses the same saved templates + /api/send as bulk mode. */
+  function sendSingle(decision, to, name, jdText) {
+    if (!isEmail(to)) return Promise.reject(new Error('No valid email address was found in the resume.'));
+    var capturedJd = jdText || $('#bulkJd').value || '';
+    var oldJd = $('#bulkJd').value;
+    $('#bulkJd').value = capturedJd;
+    var msg = mailFor({ name: name || 'Candidate', email: to }, decision);
+    $('#bulkJd').value = oldJd;
+
+    return fetch(API + '/api/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ to: msg.to, subject: msg.subject, body: msg.body }] })
+    }).then(function (r) {
+      return r.json().then(function (j) { return { ok: r.ok, body: j }; });
+    }).then(function (res) {
+      var log = (res.body && res.body.log) || [];
+      var entry = log[0] || {};
+      var html = '<h3>' + (entry.ok ? 'Email sent' : 'Email could not be sent') + '</h3>'
+        + '<p class="muted small" style="margin:6px 0 12px">To: ' + esc(to) + '</p>'
+        + '<div class="issue ' + (entry.ok ? 'good' : 'high') + '"><span class="dot"></span><div>'
+        + '<h5>' + esc(entry.ok ? 'Accepted by ' + (res.body.mode || 'the email service') : (entry.error || res.body.error || 'Failed')) + '</h5>'
+        + '<p>' + (entry.ok
+          ? 'Delivered status can be checked in your Brevo logs (Transactional → Logs).'
+          : 'Check the Brevo API key, BREVO_SENDER_EMAIL (verified sender) and DRY_RUN in Vercel Environment Variables.') + '</p></div></div>'
+        + '<div class="block" style="margin-top:14px"><h4>Message preview</h4><div class="parse-preview" style="max-height:200px">Subject: '
+        + esc(msg.subject) + '\n\n' + esc(msg.body) + '</div></div>'
+        + '<div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="ghost" type="button" data-close="1">Close</button></div>';
+      openModal(html);
+      return res;
+    });
+  }
 
   global.ATS_BULK = {
     reset: function () { resetBulk(); },
+    sendSingle: sendSingle,
     onShow: function () {
       // Re-poll the mail server every time we enter the bulk view so that
       // starting start-email-server.bat while the page is open takes effect.

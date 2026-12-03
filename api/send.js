@@ -5,9 +5,9 @@
    3) SMTP_HOST/...   -> nodemailer SMTP
 
    Request body:
-   { messages: [{ to, subject, body }], hrEmail?: string, fromEmail?: string, fromName?: string }
-   fromEmail/fromName come from the website (verified Brevo sender).
-   hrEmail is used as Reply-To so HR receives candidate replies. */
+   { messages: [{ to, subject, body }] }
+   Sender (From + Reply-To) comes from environment variables only:
+   BREVO_SENDER_EMAIL + BREVO_SENDER_NAME (or EMAIL_FROM / SENDER_NAME). */
 'use strict';
 
 /* Parse "HR Team <hr@company.com>" or a bare address into {name,email}. */
@@ -18,10 +18,10 @@ function parseSender(raw) {
   return { name: process.env.SENDER_NAME || 'Recruitment Team', email: s };
 }
 
-async function sendViaBrevo(messages, hrEmail, fromOverride) {
+async function sendViaBrevo(messages, fromOverride) {
   const key = (process.env.BREVO_API_KEY || '').trim();
   const from = fromOverride || parseSender(process.env.EMAIL_FROM || process.env.BREVO_FROM || process.env.SMTP_FROM || '');
-  if (!okEmail(from.email)) throw new Error('A valid From email is required — enter it on the website (must be verified in Brevo).');
+  if (!okEmail(from.email)) throw new Error('BREVO_SENDER_EMAIL is missing or invalid in Vercel Environment Variables.');
 
   const dryRun = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
   const log = [];
@@ -36,7 +36,7 @@ async function sendViaBrevo(messages, hrEmail, fromOverride) {
         subject: m.subject,
         textContent: m.body
       };
-      if (okEmail(hrEmail)) payload.replyTo = { email: hrEmail, name: process.env.SENDER_NAME || 'HR Team' };
+      payload.replyTo = { email: from.email, name: from.name || 'HR Team' };
       const r = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: { 'api-key': key, 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -77,10 +77,10 @@ function readBody(req) {
 
 function okEmail(s) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || '').trim()); }
 
-async function sendViaResend(messages, hrEmail) {
+async function sendViaResend(messages) {
   const key = (process.env.RESEND_API_KEY || '').trim();
-  const from = (process.env.EMAIL_FROM || process.env.SMTP_FROM || '').trim();
-  if (!from) throw new Error('EMAIL_FROM is not set in Vercel Environment Variables (must be a verified Resend sender).');
+  const from = (process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_FROM || '').trim();
+  if (!from) throw new Error('BREVO_SENDER_EMAIL is not set in Vercel Environment Variables.');
 
   const dryRun = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
   const log = [];
@@ -95,7 +95,7 @@ async function sendViaResend(messages, hrEmail) {
         subject: m.subject,
         text: m.body
       };
-      if (okEmail(hrEmail)) payload.reply_to = hrEmail;
+      payload.reply_to = from;
       const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
@@ -112,7 +112,7 @@ async function sendViaResend(messages, hrEmail) {
   return { sent, failed, log, from, mode: 'resend' };
 }
 
-async function sendViaSmtp(messages, hrEmail) {
+async function sendViaSmtp(messages) {
   let nodemailer;
   try { nodemailer = require('nodemailer'); }
   catch (e) { throw new Error('nodemailer is not installed (run npm install).'); }
@@ -125,7 +125,7 @@ async function sendViaSmtp(messages, hrEmail) {
   const port = Number(process.env.SMTP_PORT || 587);
   const secure = String(process.env.SMTP_SECURE || '').toLowerCase() === 'true' || port === 465;
   const from = process.env.SMTP_FROM || user;
-  const replyTo = okEmail(hrEmail) ? hrEmail : (process.env.SMTP_REPLY_TO || '');
+  const replyTo = process.env.BREVO_SENDER_EMAIL || process.env.SMTP_REPLY_TO || '';
   const dryRun = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
 
   const tx = nodemailer.createTransport({
@@ -161,7 +161,6 @@ module.exports = async function handler(req, res) {
   catch (e) { res.status(400).json({ error: e.message }); return; }
 
   const raw = Array.isArray(payload.messages) ? payload.messages : [];
-  const hrEmail = String(payload.hrEmail || '').trim();
   const messages = raw
     .map((m) => ({
       to: String(m.to || '').trim(),
@@ -173,26 +172,27 @@ module.exports = async function handler(req, res) {
   if (!messages.length) { res.status(400).json({ error: 'No valid recipient addresses supplied' }); return; }
   if (messages.length > 200) { res.status(400).json({ error: 'Refusing to send more than 200 messages in one batch' }); return; }
 
-  const fromEmail = String(payload.fromEmail || payload.hrEmail || '').trim();
-  const fromName = String(payload.fromName || payload.hrName || '').trim();
+  // Sender comes only from environment variables on the host.
+  const fromEmail = String(process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_FROM || process.env.BREVO_FROM || '').trim();
+  const fromName = String(process.env.BREVO_SENDER_NAME || process.env.SENDER_NAME || '').trim();
   const fromOverride = okEmail(fromEmail)
     ? { email: fromEmail, name: fromName || 'Recruitment Team' }
     : null;
 
-  // From email is required when sending via Brevo/Resend.
-  if ((process.env.BREVO_API_KEY || process.env.RESEND_API_KEY) && !fromOverride && !process.env.EMAIL_FROM && !process.env.BREVO_FROM) {
-    res.status(400).json({ error: 'HR email is missing. Enter your HR email on the website — it is used as the sender.' });
+  // Sender must be configured on the host for Brevo/Resend.
+  if ((process.env.BREVO_API_KEY || process.env.RESEND_API_KEY) && !fromOverride) {
+    res.status(400).json({ error: 'BREVO_SENDER_EMAIL is missing in Vercel Environment Variables — add your verified Brevo sender email and redeploy.' });
     return;
   }
 
   try {
     const result = process.env.BREVO_API_KEY
-      ? await sendViaBrevo(messages, hrEmail, fromOverride)
+      ? await sendViaBrevo(messages, fromOverride)
       : process.env.RESEND_API_KEY
-        ? await sendViaResend(messages, hrEmail)
-        : await sendViaSmtp(messages, hrEmail);
+        ? await sendViaResend(messages)
+        : await sendViaSmtp(messages);
     res.status(200).json(result);
   } catch (e) {
-    res.status(503).json({ error: e.message || String(e), hint: 'Check the HR email on the website and the Brevo API key in Vercel Environment Variables.' });
+    res.status(503).json({ error: e.message || String(e), hint: 'Check BREVO_API_KEY and BREVO_SENDER_EMAIL in Vercel Environment Variables.' });
   }
 };

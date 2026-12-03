@@ -48,7 +48,8 @@ const SMTP = {
 };
 
 const BREVO_KEY = (ENV.BREVO_API_KEY || '').trim();
-const BREVO_FROM = (ENV.EMAIL_FROM || ENV.BREVO_FROM || '').trim();
+const BREVO_FROM = (ENV.BREVO_SENDER_EMAIL || ENV.EMAIL_FROM || ENV.BREVO_FROM || '').trim();
+const BREVO_NAME = (ENV.BREVO_SENDER_NAME || ENV.SENDER_NAME || 'Recruitment Team').trim();
 
 let nodemailer = null;
 try { nodemailer = require('nodemailer'); } catch (e) { nodemailer = null; }
@@ -149,24 +150,18 @@ async function handleSend(req, res) {
   if (!messages.length) return json(res, 400, { error: 'No messages supplied' });
   if (messages.length > 500) return json(res, 400, { error: 'Refusing to send more than 500 messages in one batch' });
 
-  // Sender details come from the website, with .env as fallback.
-  const fromEmail = String(payload.fromEmail || payload.hrEmail || '').trim();
-  const fromName = String(payload.fromName || payload.hrName || '').trim();
-  const from = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fromEmail)
-    ? (fromName ? fromName + ' <' + fromEmail + '>' : fromEmail)
-    : SMTP.from;
-  const hrEmail = String(payload.hrEmail || '').trim();
-  const replyTo = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(hrEmail) ? hrEmail : SMTP.replyTo;
+  // Sender comes only from environment variables in .env / Vercel.
+  const fromObj = BREVO_FROM
+    ? { email: BREVO_FROM, name: BREVO_NAME }
+    : null;
+  const from = BREVO_FROM ? (BREVO_NAME + ' <' + BREVO_FROM + '>') : SMTP.from;
+  const replyTo = BREVO_FROM || SMTP.replyTo;
 
   const log = [];
   let sent = 0, failed = 0;
 
-  const fromObj = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fromEmail)
-    ? { email: fromEmail, name: fromName || 'Recruitment Team' }
-    : (BREVO_FROM ? { email: BREVO_FROM, name: fromName || 'Recruitment Team' } : null);
-
   if (BREVO_KEY && !fromObj) {
-    return json(res, 400, { error: 'From email missing — enter your verified Brevo sender email on the website.' });
+    return json(res, 400, { error: 'BREVO_SENDER_EMAIL is missing in .env — add your verified Brevo sender email and restart.' });
   }
 
   for (const m of messages) {
@@ -191,7 +186,7 @@ async function handleSend(req, res) {
           subject,
           textContent: text
         };
-        if (okEmail(hrEmail)) payloadBrevo.replyTo = { email: hrEmail, name: fromName || 'HR Team' };
+        payloadBrevo.replyTo = { email: fromObj.email, name: fromObj.name || 'HR Team' };
         const r = await fetch('https://api.brevo.com/v3/smtp/email', {
           method: 'POST',
           headers: { 'api-key': BREVO_KEY, 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -246,7 +241,7 @@ const server = http.createServer(async (req, res) => {
       from: BREVO_KEY ? BREVO_FROM : SMTP.from,
       dryRun: SMTP.dryRun,
       mode: mode,
-      message: mode === 'brevo' ? 'Ready — enter your HR name and email in the website before sending'
+      message: mode === 'brevo' ? 'Ready — sender is configured from environment variables'
         : !nodemailer ? 'nodemailer is not installed — run "npm install" in this folder'
           : (!SMTP.host || !SMTP.user || !SMTP.pass) ? 'Add BREVO_API_KEY (recommended) or SMTP_HOST/USER/PASS to .env'
             : 'Ready'

@@ -30,15 +30,17 @@ Add these **one at a time**:
 | Key | Value | Environment |
 |-----|-------|-------------|
 | `BREVO_API_KEY` | `xkeysib-...` (your Brevo API key) | Production, Preview, Development |
-| `DRY_RUN` | `true` | Production, Preview, Development |
+| `BREVO_SENDER_EMAIL` | `hr@yourcompany.com` (verified in Brevo) | Production, Preview, Development |
+| `BREVO_SENDER_NAME` | `HR Team` (optional) | Production, Preview, Development |
+| `DRY_RUN` | `true` (test) → `false` (live) | Production, Preview, Development |
 
-**Only these two variables are needed.** The From email and sender name are entered by HR in the website itself — do NOT add `EMAIL_FROM` or `SENDER_NAME` here.
+**These four variables are all that is needed.** Nobody types a sender email or name in the website — all emails use these values as From and Reply-To.
 
 **Important:**
-- The `Key` field is the variable name (e.g. `BREVO_API_KEY`) — no quotes, no spaces.
-- The `Value` field is the secret (e.g. the long `xkeysib-...` string).
-- Select **all three environments** (Production / Preview / Development) using the checkboxes next to each variable, otherwise the deployed site won't see them.
-- The **From email** and **Sender name** are NOT env variables — HR types them in the website before sending (must be a sender verified in Brevo).
+- The `Key` field is the variable name — no quotes, no spaces.
+- The `Value` field is the value (API key, email address, name, or `true`/`false`).
+- Select **all three environments** (Production / Preview / Development), otherwise the deployed site won't see them.
+- `BREVO_SENDER_EMAIL` must be verified in Brevo (Settings → Senders & Domains).
 - These values are encrypted by Vercel and never shown to HR users.
 
 If you miss this step, go to **Project Settings → Environment Variables** after deploy, add them, then **Deployments → Redeploy** (with "Use existing source").
@@ -69,12 +71,13 @@ https://offline-ats-checker-abc123.vercel.app
 
 1. Open the Vercel URL
 2. Go to **Bulk screen & email**
-3. The Emails panel should show **"Email ready — sending as hr@yourcompany.com (DRY RUN)"**
+3. The Emails panel should show **"Email ready — sender: hr@yourcompany.com (DRY RUN)"**
    - If it says "not configured", your env vars are missing or not selected for Production — check Settings → Environment Variables and redeploy
 4. Paste a JD → drop `test/sample-bulk.zip` → **Screen all resumes**
-5. Enter an HR email in **"Your HR email (replies come here)"**
-6. Click **Send outcome emails** → review checklist → confirm
-7. Result: "All sent" with `dry run - not sent` in the log (no real mail sent)
+5. Click **Send outcome emails** → review checklist → confirm
+6. Result: "All sent" with `dry run - not sent` in the log (no real mail sent)
+
+**Single resume:** in **Single check**, after analyzing a resume, use the "Email this candidate" block under the report — set outcome (Selected/Rejected), correct the candidate email if needed, and click **Send outcome email**.
 
 ---
 
@@ -96,4 +99,4 @@ https://offline-ats-checker-abc123.vercel.app
 | Button grey after screening | No candidate has a valid email, OR email not configured — check status line |
 | Smart App Control on laptop | Use the Vercel URL instead of `.bat` — no local files needed |
 | ZIP upload error | Only use `.zip`; PDF/DOCX/TXT inside; skip `.doc`/scanned PDFs |
-| Candidates' replies | Go to the HR email entered in the app (Reply-To) |
+| Candidates' replies | Go to BREVO_SENDER_EMAIL (From / Reply-To) |

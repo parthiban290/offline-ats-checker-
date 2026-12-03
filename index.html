@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ATS Resume Checker — offline</title>
+<title>ATS Resume Checker</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -16,7 +16,7 @@
     <span>ATS Resume Checker</span>
   </div>
   <div class="topbar-actions">
-    <span class="pill ok">100% offline · no upload</span>
+    <span class="pill ok">Resume text stays private · no upload</span>
     <button class="ghost" id="btnReset" type="button" title="Reset this page">Reset</button>
   </div>
 </header>
@@ -130,14 +130,6 @@
 
     <section class="panel">
       <div class="panel-head"><h2>Emails</h2></div>
-      <label class="note" style="display:block;margin-bottom:8px">
-        HR name (shown as sender)
-        <input class="inp" id="hrName" type="text" placeholder="Priya - HR Team">
-      </label>
-      <label class="note" style="display:block;margin-bottom:8px">
-        HR email (sender + replies)
-        <input class="inp" id="hrEmail" type="email" placeholder="hr@yourcompany.com">
-      </label>
       <label class="note" style="display:block;margin-bottom:6px">
         <input type="checkbox" id="moveAuto" checked> Move a candidate automatically when the cut-off changes
       </label>
@@ -148,10 +140,6 @@
         <p class="note" id="sendReason" style="margin:0">Screen resumes first, then this button turns on.</p>
         <button class="ghost" id="btnExportCsv" type="button" disabled>Export shortlist CSV</button>
       </div>
-      <p class="note" style="margin-top:10px" id="mailNote">
-        <b>No setup:</b> “Build .eml files” gives you one ready-to-send draft per candidate — open it, click Send.
-        <br><b>Full auto:</b> on the hosted site, enter your HR name + email above and click “Send outcome emails” — it sends through Brevo using the saved template. Locally, run <code>start-email-server.bat</code>.
-      </p>
       <div id="smtpStatus" class="note" style="margin-top:8px"></div>
       <div id="serverBanner" style="margin-top:8px"></div>
     </section>
@@ -189,7 +177,7 @@
 </div>
 
 <footer class="footer">
-  <span>Runs fully offline · PDFs read with PDF.js, DOCX with Mammoth.js, ZIP with fflate · No accounts, no API keys, no cost</span>
+  <span>Resume text is parsed in your browser · PDF.js · Mammoth.js · fflate · No accounts, no cost</span>
 </footer>
 
 <div id="modalRoot"></div>

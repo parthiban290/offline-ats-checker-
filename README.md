@@ -1,4 +1,4 @@
-# ATS Resume Checker — Office Use (100% free, fully offline)
+# ATS Resume Checker — Office Use (100% free)
 
 Screen resumes against a job description without uploading anything. No accounts, no API keys, no cloud — resumes never leave this computer.
 
@@ -28,7 +28,7 @@ Or copy the folder to your office PC and run directly — no install needed for 
 npm install
 ```
 
-*Skip this if you only want to screen resumes — the app works offline with zero install.*
+*Skip this if you only want to screen resumes locally — no install needed.*
 
 ### Step 3 — Configure office email (SMTP)
 
@@ -71,15 +71,16 @@ Change the branding so candidates see your company name instead of generic text:
 
 ### 1. Change the app title
 Edit `index.html`:
-- Line `<title>ATS Resume Checker — offline</title>` → `ATS Resume Checker — [Your Company Name]`
+- Line `<title>ATS Resume Checker</title>` → `ATS Resume Checker — [Your Company Name]`
 - Header text `ATS Resume Checker` → `ATS Resume Checker — [Your Company Name]`
 
 ### 2. Change the email sender
-Open `bulk.js` and edit the default sender:
-```javascript
-sender: 'HR Team',
+Set these Environment Variables on the host (Vercel) or in `.env` locally:
 ```
-Change `'HR Team'` to your company/recruiter name.
+BREVO_SENDER_EMAIL = hr@yourcompany.com   # verified in Brevo
+BREVO_SENDER_NAME  = HR Team
+```
+All emails use these as From and Reply-To. Nobody types a sender in the website.
 
 ### 3. Change company placeholder in email templates
 Click **Edit email templates** in the app, set:
@@ -98,7 +99,7 @@ These are saved automatically in your browser (localStorage) and persist across 
 | **Single check** | Paste JD → upload one PDF/DOCX/TXT → Analyze → view score + missing keywords |
 | **Bulk screen** | Switch to "Bulk screen & email" tab → paste JD → drop a ZIP of resumes → Screen all → Selected/Rejected lanes |
 | **Override a decision** | Click "Move to selected/rejected" on any card, or drag cards between lanes |
-| **Send emails** | Select candidates → "Build .eml files (ZIP)" (zero setup) OR "Send now via local mail server" (needs SMTP config) |
+| **Send emails** | Bulk: "Send outcome emails". Single: after Analyze, use "Email this candidate". Or "Build .eml files (ZIP)" for drafts |
 | **Export list** | "Export shortlist CSV" |
 
 ---
@@ -121,10 +122,12 @@ Or push to GitHub and **Import Project** at vercel.com/new — Vercel auto-detec
 
 **Recommended — Brevo** (free tier, HTTPS, works reliably on Vercel):
 ```
-BREVO_API_KEY = xkeysib-xxxxxxxxxxxxxxxx
-DRY_RUN       = true          # set to false when ready to send real mail
+BREVO_API_KEY       = xkeysib-xxxxxxxxxxxxxxxx
+BREVO_SENDER_EMAIL  = hr@yourcompany.com   # verified in Brevo
+BREVO_SENDER_NAME   = HR Team              # optional
+DRY_RUN             = true                # set to false when ready
 ```
-Only the API key goes in Vercel. **HR name and HR email are entered in the website** (Bulk screen → Emails panel) — the HR email is used as the Brevo sender and receives candidate replies, so it must be a sender verified in Brevo.
+All emails use the sender above as From and Reply-To. Nobody types a sender in the website.
 
 Setup:
 1. Sign up free at https://www.brevo.com
@@ -157,8 +160,8 @@ Redeploy after changing variables.
 1. Open the Vercel URL in Chrome/Edge
 2. **Bulk screen & email** tab → paste JD → drop `resumes.zip` → **Screen all resumes**
 3. Move candidates between Selected/Rejected as needed
-4. Enter **their own HR email** in the "Your HR email (replies come here)" box — candidate replies go there
-5. Click **Send outcome emails** → check the pre-send list → confirm
+4. Click **Send outcome emails** → check the pre-send list → confirm
+5. For a single resume: **Single check** → Analyze → "Email this candidate" block → set outcome → **Send outcome email**
 
 The app auto-detects hosted vs local: on a URL it calls same-origin `/api/status` and `/api/send`; on `file://` it calls the local `server.js` bridge.
 
@@ -209,5 +212,5 @@ PDF.js + Mammoth.js + fflate, all vendored locally under `vendor/`.
 | `Open ATS Checker.bat` | Opens app in browser |
 | `.env.example` | SMTP config template (copy to `.env`) |
 | `package.json` | Node dependencies (nodemailer) |
-| `vendor/` | PDF.js, Mammoth.js, fflate (offline, vendored) |
+| `vendor/` | PDF.js, Mammoth.js, fflate (locally vendored) |
 | `test/` | 27/27 engine tests + sample resumes/ZIP |
