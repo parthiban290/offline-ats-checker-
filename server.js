@@ -47,6 +47,9 @@ const SMTP = {
   dryRun: String(ENV.DRY_RUN || '').toLowerCase() === 'true'
 };
 
+const BREVO_KEY = (ENV.BREVO_API_KEY || '').trim();
+const BREVO_FROM = (ENV.EMAIL_FROM || ENV.BREVO_FROM || '').trim();
+
 let nodemailer = null;
 try { nodemailer = require('nodemailer'); } catch (e) { nodemailer = null; }
 
@@ -158,6 +161,14 @@ async function handleSend(req, res) {
   const log = [];
   let sent = 0, failed = 0;
 
+  const fromObj = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fromEmail)
+    ? { email: fromEmail, name: fromName || 'Recruitment Team' }
+    : (BREVO_FROM ? { email: BREVO_FROM, name: fromName || 'Recruitment Team' } : null);
+
+  if (BREVO_KEY && !fromObj) {
+    return json(res, 400, { error: 'From email missing — enter your verified Brevo sender email on the website.' });
+  }
+
   for (const m of messages) {
     const to = String(m.to || '').trim();
     const subject = String(m.subject || '').replace(/[\r\n]+/g, ' ').slice(0, 300);
@@ -173,9 +184,27 @@ async function handleSend(req, res) {
       continue;
     }
     try {
-      await tx.sendMail({ from, to, subject, text, replyTo: replyTo || undefined });
-      sent++;
-      log.push({ to, ok: true });
+      if (BREVO_KEY) {
+        const payloadBrevo = {
+          sender: fromObj,
+          to: [{ email: to }],
+          subject,
+          textContent: text
+        };
+        if (okEmail(hrEmail)) payloadBrevo.replyTo = { email: hrEmail, name: fromName || 'HR Team' };
+        const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: { 'api-key': BREVO_KEY, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify(payloadBrevo)
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok) { sent++; log.push({ to, ok: true }); }
+        else { failed++; log.push({ to, ok: false, error: j.message || ('HTTP ' + r.status) }); }
+      } else {
+        await tx.sendMail({ from, to, subject, text, replyTo: replyTo || undefined });
+        sent++;
+        log.push({ to, ok: true });
+      }
     } catch (err) {
       failed++;
       log.push({ to, ok: false, error: (err && err.message) ? err.message : String(err) });
@@ -183,7 +212,7 @@ async function handleSend(req, res) {
     if (SMTP.delayMs > 0) await sleep(SMTP.delayMs);
   }
 
-  return json(res, 200, { sent, failed, log, from: SMTP.from });
+  return json(res, 200, { sent, failed, log, from: BREVO_KEY ? fromObj.email : SMTP.from, mode: BREVO_KEY ? 'brevo' : 'smtp' });
 }
 
 async function handleVerify(req, res) {
@@ -211,13 +240,16 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { cors(res); res.writeHead(204); return res.end(); }
 
   if (p === '/api/status' && req.method === 'GET') {
+    const mode = BREVO_KEY ? 'brevo' : getTransport() ? 'smtp' : 'none';
     return json(res, 200, {
-      configured: !!getTransport(),
-      from: SMTP.from,
+      configured: mode !== 'none',
+      from: BREVO_KEY ? BREVO_FROM : SMTP.from,
       dryRun: SMTP.dryRun,
-      message: !nodemailer ? 'nodemailer is not installed — run "npm install" in this folder'
-        : (!SMTP.host || !SMTP.user || !SMTP.pass) ? 'Add SMTP_HOST, SMTP_USER, SMTP_PASS to .env'
-          : 'Ready'
+      mode: mode,
+      message: mode === 'brevo' ? 'Ready — enter the From email in the website before sending'
+        : !nodemailer ? 'nodemailer is not installed — run "npm install" in this folder'
+          : (!SMTP.host || !SMTP.user || !SMTP.pass) ? 'Add BREVO_API_KEY (recommended) or SMTP_HOST/USER/PASS to .env'
+            : 'Ready'
     });
   }
   if (p === '/api/verify' && req.method === 'GET') return handleVerify(req, res);

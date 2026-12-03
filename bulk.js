@@ -543,7 +543,32 @@
     $('#btnSendSmtp').disabled = usable.length === 0 || !state.smtp.configured || state.sending;
     $('#btnSendSmtp').title = state.smtp.configured
       ? 'Send through ' + (state.smtp.mode || 'the configured email service')
-      : (IS_LOCAL ? 'Add SMTP settings to .env and run start-email-server.bat' : 'Ask the admin to configure email in Vercel Environment Variables');
+      : (IS_LOCAL ? 'Add SMTP settings to .env and run start-email-server.bat' : 'Add BREVO_API_KEY in Vercel Environment Variables, then redeploy');
+
+    // Tell the user exactly why the send button is still grey.
+    var reason = $('#sendReason');
+    if (!reason) return;
+    var fromOk = isEmail(($('#fromEmail').value || '').trim());
+    var needsFrom = state.smtp.mode === 'brevo' || state.smtp.mode === 'resend';
+    var msg = '';
+    var cls = 'note';
+    if (!state.screened || usable.length === 0) {
+      msg = 'Step 1: paste a job description, drop a ZIP, and click “Screen all resumes” — this button turns on once candidates with emails are listed.';
+      cls = 'note';
+    } else if (!state.smtp.configured) {
+      msg = IS_LOCAL
+        ? 'Email not ready: run start-email-server.bat (local mail server).'
+        : 'Email not ready: add BREVO_API_KEY in Vercel Environment Variables, then redeploy. Use “Build .eml files” meanwhile.';
+      cls = 'note';
+    } else if (needsFrom && !fromOk) {
+      msg = 'Almost ready: type your sender email in “From email (verified in Brevo)” above.';
+      cls = 'note';
+    } else {
+      msg = 'Ready — click “Send outcome emails” to review and send ' + usable.length + ' email(s).';
+      cls = 'note';
+    }
+    reason.textContent = msg;
+    reason.style.color = cls === 'note' ? 'var(--ink-faint)' : 'var(--warn)';
   }
 
   function resetBulk() {
@@ -625,7 +650,8 @@
           + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check server again</button>';
       } else {
         ban.innerHTML =
-          '<b>Email sending is not configured yet.</b> The site admin must add <b>RESEND_API_KEY</b> + <b>EMAIL_FROM</b> (recommended) or <b>SMTP_HOST / SMTP_USER / SMTP_PASS</b> to Vercel Environment Variables, then redeploy.<br>'
+          '<b>Email sending is not configured yet.</b> Add <b>BREVO_API_KEY</b> in Vercel Environment Variables (Project Settings → Environment Variables → Production), then <b>Redeploy</b>.<br>'
+          + 'Do not add EMAIL_FROM or SENDER_NAME there — type your sender email in the website instead.<br>'
           + 'You can still use <b>Build .eml files (ZIP)</b> with no setup.<br>'
           + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check again</button>';
       }
