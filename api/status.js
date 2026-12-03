@@ -13,28 +13,26 @@ module.exports = async function handler(req, res) {
   if (req.method === 'OPTIONS') { res.status(204).end(); return; }
   if (req.method !== 'GET') { res.status(405).json({ error: 'GET only' }); return; }
 
+  const brevo = !!(process.env.BREVO_API_KEY || '').trim();
   const resend = !!(process.env.RESEND_API_KEY || '').trim();
   const smtp = !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-  const configured = resend || smtp;
+  const configured = brevo || resend || smtp;
 
-  const from = resend
-    ? (process.env.EMAIL_FROM || process.env.SMTP_FROM || '')
-    : (process.env.SMTP_FROM || process.env.SMTP_USER || '');
+  const rawFrom = process.env.EMAIL_FROM || process.env.BREVO_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || '';
+  const fromMatch = /<([^>]+)>/.exec(rawFrom);
+  const from = fromMatch ? fromMatch[1].trim() : rawFrom;
 
+  const mode = brevo ? 'brevo' : resend ? 'resend' : smtp ? 'smtp' : 'none';
   let message = 'Ready';
   if (!configured) {
-    message = resend
-      ? 'Resend key present but disabled'
-      : smtp
-        ? 'SMTP ready'
-        : 'No email provider configured (set RESEND_API_KEY or SMTP_HOST/USER/PASS in Vercel Environment Variables)';
+    message = 'No email provider configured (add BREVO_API_KEY + EMAIL_FROM in Vercel Environment Variables).';
   }
 
   res.status(200).json({
     configured,
     from,
     message,
-    mode: resend ? 'resend' : smtp ? 'smtp' : 'none',
+    mode,
     dryRun: String(process.env.DRY_RUN || '').toLowerCase() === 'true'
   });
 };

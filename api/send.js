@@ -1,12 +1,55 @@
 /* Vercel serverless function: POST /api/send
-   Sends outcome emails. Two providers supported:
-   1) RESEND_API_KEY  -> Resend HTTP API (recommended on Vercel)
-   2) SMTP_HOST/USER/PASS -> nodemailer SMTP
+   Sends outcome emails. Providers, in priority order:
+   1) BREVO_API_KEY   -> Brevo HTTP API (recommended — free tier, HTTPS)
+   2) RESEND_API_KEY  -> Resend HTTP API
+   3) SMTP_HOST/...   -> nodemailer SMTP
 
    Request body:
    { messages: [{ to, subject, body }], hrEmail?: string }
    hrEmail is used as Reply-To so HR receives candidate replies. */
 'use strict';
+
+/* Parse "HR Team <hr@company.com>" or a bare address into {name,email}. */
+function parseSender(raw) {
+  const s = String(raw || '').trim();
+  const m = /^(.*?)<\s*([^\s>]+)\s*>$/.exec(s);
+  if (m) return { name: m[1].trim() || 'Recruitment Team', email: m[2].trim() };
+  return { name: process.env.SENDER_NAME || 'Recruitment Team', email: s };
+}
+
+async function sendViaBrevo(messages, hrEmail) {
+  const key = (process.env.BREVO_API_KEY || '').trim();
+  const from = parseSender(process.env.EMAIL_FROM || process.env.BREVO_FROM || process.env.SMTP_FROM || '');
+  if (!okEmail(from.email)) throw new Error('EMAIL_FROM is not set to a valid verified Brevo sender.');
+
+  const dryRun = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
+  const log = [];
+  let sent = 0, failed = 0;
+
+  for (const m of messages) {
+    if (dryRun) { sent++; log.push({ to: m.to, ok: true, error: 'dry run - not sent' }); continue; }
+    try {
+      const payload = {
+        sender: { name: from.name, email: from.email },
+        to: [{ email: m.to }],
+        subject: m.subject,
+        textContent: m.body
+      };
+      if (okEmail(hrEmail)) payload.replyTo = { email: hrEmail, name: process.env.SENDER_NAME || 'HR Team' };
+      const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: { 'api-key': key, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) { sent++; log.push({ to: m.to, ok: true, id: j.messageId }); }
+      else { failed++; log.push({ to: m.to, ok: false, error: j.message || j.error || ('HTTP ' + r.status) }); }
+    } catch (e) {
+      failed++; log.push({ to: m.to, ok: false, error: e.message || String(e) });
+    }
+  }
+  return { sent, failed, log, from: from.email, mode: 'brevo' };
+}
 
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -130,9 +173,11 @@ module.exports = async function handler(req, res) {
   if (messages.length > 200) { res.status(400).json({ error: 'Refusing to send more than 200 messages in one batch' }); return; }
 
   try {
-    const result = process.env.RESEND_API_KEY
-      ? await sendViaResend(messages, hrEmail)
-      : await sendViaSmtp(messages, hrEmail);
+    const result = process.env.BREVO_API_KEY
+      ? await sendViaBrevo(messages, hrEmail)
+      : process.env.RESEND_API_KEY
+        ? await sendViaResend(messages, hrEmail)
+        : await sendViaSmtp(messages, hrEmail);
     res.status(200).json(result);
   } catch (e) {
     res.status(503).json({ error: e.message || String(e), hint: 'Check Vercel Environment Variables.' });

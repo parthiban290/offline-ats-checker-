@@ -119,12 +119,24 @@ Or push to GitHub and **Import Project** at vercel.com/new — Vercel auto-detec
 
 ### 2. Add email Environment Variables (Vercel dashboard → Settings → Environment Variables)
 
-**Recommended — Resend** (free tier, most reliable on serverless):
+**Recommended — Brevo** (free tier, HTTPS, works reliably on Vercel):
+```
+BREVO_API_KEY = xkeysib-xxxxxxxxxxxxxxxx
+EMAIL_FROM    = HR Team <hr@yourcompany.com>
+SENDER_NAME   = HR Team
+```
+Setup:
+1. Sign up free at https://www.brevo.com
+2. Verify your sender email or domain: https://app.brevo.com/settings/senders
+3. Create an API key (SMTP + marketing access): https://app.brevo.com/settings/keys/api
+4. Add the 3 variables above in Vercel, then redeploy
+
+**Or Resend**:
 ```
 RESEND_API_KEY = re_xxxxxxxxxxxx
-EMAIL_FROM     = HR Team <hr@yourcompany.com>     # must be a verified Resend sender
+EMAIL_FROM     = HR Team <hr@yourcompany.com>
 ```
-Verify your domain in Resend first: https://resend.com/domains
+Verify your domain first: https://resend.com/domains
 
 **Or SMTP**:
 ```
@@ -136,7 +148,7 @@ SMTP_PASS   = your-password-or-app-password
 SMTP_FROM   = HR Team <hr@yourcompany.com>
 ```
 
-Optional: `DRY_RUN=true` to rehearse (nothing actually sent).
+Optional: `DRY_RUN=true` to rehearse (nothing actually sent). Set `DRY_RUN=false` when ready.
 
 Redeploy after changing variables.
 
@@ -146,7 +158,7 @@ Redeploy after changing variables.
 2. **Bulk screen & email** tab → paste JD → drop `resumes.zip` → **Screen all resumes**
 3. Move candidates between Selected/Rejected as needed
 4. Enter **their own HR email** in the "Your HR email (replies come here)" box — candidate replies go there
-5. Click **Send now via local mail server** (button label is legacy; on the hosted site it calls the Vercel function) → check the pre-send list → confirm
+5. Click **Send outcome emails** → check the pre-send list → confirm
 
 The app auto-detects hosted vs local: on a URL it calls same-origin `/api/status` and `/api/send`; on `file://` it calls the local `server.js` bridge.
 
