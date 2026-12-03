@@ -30,3 +30,5 @@ browser-exports/
 # Python
 __pycache__/
 *.pyc
+
+.vercel
