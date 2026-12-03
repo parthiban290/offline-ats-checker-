@@ -1117,8 +1117,10 @@
   });
   global.ATS_SHOW_VIEW = showView;
 
-  /* ---------- best-effort: stop the mail server when the page closes ---------- */
+  /* ---------- best-effort: stop the LOCAL mail server when the page closes ----------
+     On a hosted URL (Vercel) there is no local server to stop, so do nothing. */
   window.addEventListener('beforeunload', function () {
+    if (window.location.protocol !== 'file:') return;
     try {
       navigator.sendBeacon('http://127.0.0.1:8787/api/stop');
     } catch (e) {

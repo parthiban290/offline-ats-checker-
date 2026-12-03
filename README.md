@@ -103,6 +103,59 @@ These are saved automatically in your browser (localStorage) and persist across 
 
 ---
 
+## Deploy to Vercel (share one URL with HR)
+
+The app is a static site plus two serverless functions. Once hosted, HR just opens the URL — no install, no `.bat`, no Smart App Control errors, and resume ZIPs are still parsed **in the browser** (nothing uploaded to a server).
+
+### 1. Deploy
+
+```bash
+npm i -g vercel
+vercel login
+vercel --prod
+```
+
+Or push to GitHub and **Import Project** at vercel.com/new — Vercel auto-detects `index.html` and the `api/` folder.
+
+### 2. Add email Environment Variables (Vercel dashboard → Settings → Environment Variables)
+
+**Recommended — Resend** (free tier, most reliable on serverless):
+```
+RESEND_API_KEY = re_xxxxxxxxxxxx
+EMAIL_FROM     = HR Team <hr@yourcompany.com>     # must be a verified Resend sender
+```
+Verify your domain in Resend first: https://resend.com/domains
+
+**Or SMTP**:
+```
+SMTP_HOST   = smtp.yourcompany.com
+SMTP_PORT   = 587
+SMTP_SECURE = false
+SMTP_USER   = hr@yourcompany.com
+SMTP_PASS   = your-password-or-app-password
+SMTP_FROM   = HR Team <hr@yourcompany.com>
+```
+
+Optional: `DRY_RUN=true` to rehearse (nothing actually sent).
+
+Redeploy after changing variables.
+
+### 3. How HR uses the hosted URL
+
+1. Open the Vercel URL in Chrome/Edge
+2. **Bulk screen & email** tab → paste JD → drop `resumes.zip` → **Screen all resumes**
+3. Move candidates between Selected/Rejected as needed
+4. Enter **their own HR email** in the "Your HR email (replies come here)" box — candidate replies go there
+5. Click **Send now via local mail server** (button label is legacy; on the hosted site it calls the Vercel function) → check the pre-send list → confirm
+
+The app auto-detects hosted vs local: on a URL it calls same-origin `/api/status` and `/api/send`; on `file://` it calls the local `server.js` bridge.
+
+### 4. Rebrand before hosting
+
+Edit `index.html` title/header, then in the app click **Edit email templates** to set company name, sender, and role. See "Rebrand for your office" above.
+
+---
+
 ## What works without any setup
 
 - ✅ Single resume check (PDF/DOCX/TXT)

@@ -5,7 +5,10 @@
 (function (global) {
   'use strict';
 
-  var API = 'http://127.0.0.1:8787';
+  // On Vercel / any hosted URL, call same-origin serverless functions at /api/*.
+  // On file:// (local double-click), fall back to the local server.js bridge.
+  var IS_LOCAL = !global.location || global.location.protocol === 'file:';
+  var API = IS_LOCAL ? 'http://127.0.0.1:8787' : '';
 
   if (typeof document === 'undefined') return;
 
@@ -18,7 +21,8 @@
     threshold: 'ats.bulk.threshold',
     tplSel: 'ats.bulk.tpl.selected',
     tplRej: 'ats.bulk.tpl.rejected',
-    meta: 'ats.bulk.meta'
+    meta: 'ats.bulk.meta',
+    hrEmail: 'ats.bulk.hrEmail'
   };
 
   var DEFAULT_SELECTED = [
@@ -407,6 +411,7 @@
       role: m.role || defaultRole(),
       company: m.company || '',
       sender: m.sender || 'Recruitment Team',
+      hr_email: (global.document.querySelector('#hrEmail') || {}).value || m.hrEmail || '',
       score: c ? String(c.score) : '',
       grade: c ? c.grade : ''
     };
@@ -534,7 +539,9 @@
     $('#btnGenEmails').disabled = usable.length === 0;
     $('#btnExportCsv').disabled = !state.screened;
     $('#btnSendSmtp').disabled = usable.length === 0 || !state.smtp.configured || state.sending;
-    $('#btnSendSmtp').title = state.smtp.configured ? '' : 'Start start-email-server.bat and add SMTP settings to .env first';
+    $('#btnSendSmtp').title = state.smtp.configured
+      ? 'Send through ' + (state.smtp.mode || 'the configured email service')
+      : (IS_LOCAL ? 'Add SMTP settings to .env and run start-email-server.bat' : 'Ask the admin to configure email in Vercel Environment Variables');
   }
 
   function resetBulk() {
@@ -574,10 +581,22 @@
       fetch(API + '/api/status', { method: 'GET' })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-          state.smtp = { configured: !!j.configured, checked: true, message: j.message || '', from: j.from || '' };
+          state.smtp = {
+            configured: !!j.configured,
+            checked: true,
+            message: j.message || '',
+            from: j.from || '',
+            mode: j.mode || '',
+            dryRun: !!j.dryRun
+          };
         })
         .catch(function () {
-          state.smtp = { configured: false, checked: true, message: 'Local mail server not running.' };
+          state.smtp = {
+            configured: false,
+            checked: true,
+            message: IS_LOCAL ? 'Local mail server not running. Run start-email-server.bat.' : 'Email service not reachable. Check the deployment.',
+            mode: ''
+          };
         })
         .then(paintSmtp);
     } else paintSmtp();
@@ -588,14 +607,23 @@
     var ban = $('#serverBanner');
     if (!el) return;
     if (state.smtp.configured) {
-      el.innerHTML = '<span style="color:var(--ok);font-weight:600">Mail server ready</span> — sending as ' + esc(state.smtp.from || 'the configured account') + '.';
+      el.innerHTML = '<span style="color:var(--ok);font-weight:600">Email ready</span>'
+        + (state.smtp.from ? ' — sending as ' + esc(state.smtp.from) : '')
+        + (state.smtp.dryRun ? ' <span style="color:var(--warn)">(DRY RUN — no mail leaves)</span>' : '') + '.';
       ban.innerHTML = '';
       ban.className = 'note';
     } else {
-      el.innerHTML = '<span style="color:var(--ink-faint)">Mail server: ' + esc(state.smtp.message || 'not running') + '</span>';
-      ban.innerHTML =
-        '<b>Email server is not running.</b> Before you can send emails, open this folder and run <b>start-email-server.bat</b> once — it leaves a small window open while you send.<br>'
-        + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check server again</button>';
+      el.innerHTML = '<span style="color:var(--ink-faint)">Email: ' + esc(state.smtp.message || 'not configured') + '</span>';
+      if (IS_LOCAL) {
+        ban.innerHTML =
+          '<b>Email server is not running.</b> Open this folder and run <b>start-email-server.bat</b> once — it leaves a small window open while you send.<br>'
+          + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check server again</button>';
+      } else {
+        ban.innerHTML =
+          '<b>Email sending is not configured yet.</b> The site admin must add <b>RESEND_API_KEY</b> + <b>EMAIL_FROM</b> (recommended) or <b>SMTP_HOST / SMTP_USER / SMTP_PASS</b> to Vercel Environment Variables, then redeploy.<br>'
+          + 'You can still use <b>Build .eml files (ZIP)</b> with no setup.<br>'
+          + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check again</button>';
+      }
       ban.className = 'note';
       ban.querySelector('#btnRetrySmtp').addEventListener('click', function () {
         state.smtp.checked = false;
@@ -683,12 +711,15 @@
     state.sending = true;
     updateMailState();
     var modal = openModal('<h3>Sending…</h3><div class="progress" style="margin-top:14px"><div class="progress-bar" id="sendBar" style="width:2%"></div></div>'
-      + '<p class="muted small" id="sendLog" style="margin-top:10px">Contacting the local mail server…</p>');
+      + '<p class="muted small" id="sendLog" style="margin-top:10px">' + (IS_LOCAL ? 'Contacting the local mail server…' : 'Contacting the email service…') + '</p>');
 
     fetch(API + '/api/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: q.map(function (m) { return { to: m.to, subject: m.subject, body: m.body }; }) })
+      body: JSON.stringify({
+        messages: q.map(function (m) { return { to: m.to, subject: m.subject, body: m.body }; }),
+        hrEmail: ($('#hrEmail').value || '').trim()
+      })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
       .then(function (res) {
         var sent = res.body && res.body.sent !== undefined ? res.body.sent : 0;
@@ -794,6 +825,8 @@
     if (state.screened) $('#bulkHint').textContent = 'Job description changed — click “Screen all resumes” to re-score everything.';
   });
 
+  $('#hrEmail').addEventListener('input', function () { saveLS(LS.hrEmail, this.value.trim()); });
+
   $('#btnTemplates').addEventListener('click', openTemplates);
   $('#btnGenEmails').addEventListener('click', buildEmlZip);
   $('#btnSendSmtp').addEventListener('click', sendViaSmtp);
@@ -839,6 +872,7 @@
     var t = loadLS(LS.threshold, '60');
     $('#threshold').value = t;
     $('#thVal').textContent = t;
+    $('#hrEmail').value = loadLS(LS.hrEmail, '');
   })();
 
   global.ATS_BULK = {

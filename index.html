@@ -130,13 +130,17 @@
 
     <section class="panel">
       <div class="panel-head"><h2>Emails</h2></div>
+      <label class="note" style="display:block;margin-bottom:8px">
+        Your HR email (replies come here)
+        <input class="inp" id="hrEmail" type="email" placeholder="hr@yourcompany.com">
+      </label>
       <label class="note" style="display:block;margin-bottom:6px">
         <input type="checkbox" id="moveAuto" checked> Move a candidate automatically when the cut-off changes
       </label>
       <div style="display:grid;gap:8px;margin-top:10px">
         <button class="ghost" id="btnTemplates" type="button">Edit email templates</button>
         <button class="ghost" id="btnGenEmails" type="button" disabled>Build .eml files (ZIP)</button>
-        <button class="ghost" id="btnSendSmtp" type="button" disabled>Send now via local mail server</button>
+        <button class="ghost" id="btnSendSmtp" type="button" disabled>Send outcome emails</button>
         <button class="ghost" id="btnExportCsv" type="button" disabled>Export shortlist CSV</button>
       </div>
       <p class="note" style="margin-top:10px" id="mailNote">
