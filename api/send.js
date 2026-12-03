@@ -173,15 +173,15 @@ module.exports = async function handler(req, res) {
   if (!messages.length) { res.status(400).json({ error: 'No valid recipient addresses supplied' }); return; }
   if (messages.length > 200) { res.status(400).json({ error: 'Refusing to send more than 200 messages in one batch' }); return; }
 
-  const fromEmail = String(payload.fromEmail || '').trim();
-  const fromName = String(payload.fromName || '').trim();
+  const fromEmail = String(payload.fromEmail || payload.hrEmail || '').trim();
+  const fromName = String(payload.fromName || payload.hrName || '').trim();
   const fromOverride = okEmail(fromEmail)
     ? { email: fromEmail, name: fromName || 'Recruitment Team' }
     : null;
 
   // From email is required when sending via Brevo/Resend.
   if ((process.env.BREVO_API_KEY || process.env.RESEND_API_KEY) && !fromOverride && !process.env.EMAIL_FROM && !process.env.BREVO_FROM) {
-    res.status(400).json({ error: 'From email is missing. Enter your verified Brevo sender email on the website.' });
+    res.status(400).json({ error: 'HR email is missing. Enter your HR email on the website — it is used as the sender.' });
     return;
   }
 
@@ -193,6 +193,6 @@ module.exports = async function handler(req, res) {
         : await sendViaSmtp(messages, hrEmail);
     res.status(200).json(result);
   } catch (e) {
-    res.status(503).json({ error: e.message || String(e), hint: 'Check the From email on the website and the Brevo API key in Vercel Environment Variables.' });
+    res.status(503).json({ error: e.message || String(e), hint: 'Check the HR email on the website and the Brevo API key in Vercel Environment Variables.' });
   }
 };

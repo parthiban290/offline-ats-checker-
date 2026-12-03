@@ -150,8 +150,8 @@ async function handleSend(req, res) {
   if (messages.length > 500) return json(res, 400, { error: 'Refusing to send more than 500 messages in one batch' });
 
   // Sender details come from the website, with .env as fallback.
-  const fromEmail = String(payload.fromEmail || '').trim();
-  const fromName = String(payload.fromName || '').trim();
+  const fromEmail = String(payload.fromEmail || payload.hrEmail || '').trim();
+  const fromName = String(payload.fromName || payload.hrName || '').trim();
   const from = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fromEmail)
     ? (fromName ? fromName + ' <' + fromEmail + '>' : fromEmail)
     : SMTP.from;
@@ -246,7 +246,7 @@ const server = http.createServer(async (req, res) => {
       from: BREVO_KEY ? BREVO_FROM : SMTP.from,
       dryRun: SMTP.dryRun,
       mode: mode,
-      message: mode === 'brevo' ? 'Ready — enter the From email in the website before sending'
+      message: mode === 'brevo' ? 'Ready — enter your HR name and email in the website before sending'
         : !nodemailer ? 'nodemailer is not installed — run "npm install" in this folder'
           : (!SMTP.host || !SMTP.user || !SMTP.pass) ? 'Add BREVO_API_KEY (recommended) or SMTP_HOST/USER/PASS to .env'
             : 'Ready'

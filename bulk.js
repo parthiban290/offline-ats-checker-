@@ -23,8 +23,7 @@
     tplRej: 'ats.bulk.tpl.rejected',
     meta: 'ats.bulk.meta',
     hrEmail: 'ats.bulk.hrEmail',
-    fromEmail: 'ats.bulk.fromEmail',
-    fromName: 'ats.bulk.fromName'
+    hrName: 'ats.bulk.hrName'
   };
 
   var DEFAULT_SELECTED = [
@@ -412,7 +411,7 @@
       first_name: name.split(/\s+/)[0] || name,
       role: m.role || defaultRole(),
       company: m.company || '',
-      sender: m.sender || 'Recruitment Team',
+      sender: (global.document.querySelector('#hrName') || {}).value || m.sender || 'Recruitment Team',
       hr_email: (global.document.querySelector('#hrEmail') || {}).value || m.hrEmail || '',
       score: c ? String(c.score) : '',
       grade: c ? c.grade : ''
@@ -548,8 +547,7 @@
     // Tell the user exactly why the send button is still grey.
     var reason = $('#sendReason');
     if (!reason) return;
-    var fromOk = isEmail(($('#fromEmail').value || '').trim());
-    var needsFrom = state.smtp.mode === 'brevo' || state.smtp.mode === 'resend';
+    var fromOk = isEmail(($('#hrEmail').value || '').trim());
     var msg = '';
     var cls = 'note';
     if (!state.screened || usable.length === 0) {
@@ -560,8 +558,8 @@
         ? 'Email not ready: run start-email-server.bat (local mail server).'
         : 'Email not ready: add BREVO_API_KEY in Vercel Environment Variables, then redeploy. Use “Build .eml files” meanwhile.';
       cls = 'note';
-    } else if (needsFrom && !fromOk) {
-      msg = 'Almost ready: type your sender email in “From email (verified in Brevo)” above.';
+    } else if (!fromOk) {
+      msg = 'Almost ready: type your HR email above — it is used as the sender and receives replies.';
       cls = 'note';
     } else {
       msg = 'Ready — click “Send outcome emails” to review and send ' + usable.length + ' email(s).';
@@ -635,10 +633,9 @@
     if (!el) return;
     if (state.smtp.configured) {
       el.innerHTML = '<span style="color:var(--ok);font-weight:600">Email ready</span>'
-        + (state.smtp.from ? ' — configured account: ' + esc(state.smtp.from) : '')
         + (state.smtp.mode === 'brevo' || state.smtp.mode === 'resend'
-          ? ' — enter your verified sender email in From email below'
-          : '')
+          ? ' — enter your HR name and email below; emails send using the saved template'
+          : (state.smtp.from ? ' — sending as ' + esc(state.smtp.from) : ''))
         + (state.smtp.dryRun ? ' <span style="color:var(--warn)">(DRY RUN — no mail leaves)</span>' : '') + '.';
       ban.innerHTML = '';
       ban.className = 'note';
@@ -651,7 +648,7 @@
       } else {
         ban.innerHTML =
           '<b>Email sending is not configured yet.</b> Add <b>BREVO_API_KEY</b> in Vercel Environment Variables (Project Settings → Environment Variables → Production), then <b>Redeploy</b>.<br>'
-          + 'Do not add EMAIL_FROM or SENDER_NAME there — type your sender email in the website instead.<br>'
+          + 'Enter your HR name and HR email in the website — they are used as the sender and receive replies.<br>'
           + 'You can still use <b>Build .eml files (ZIP)</b> with no setup.<br>'
           + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check again</button>';
       }
@@ -695,9 +692,9 @@
   function sendViaSmtp() {
     var q = buildQueue().filter(function (m) { return isEmail(m.to); });
     if (!q.length) return;
-    if ((state.smtp.mode === 'brevo' || state.smtp.mode === 'resend') && !isEmail(($('#fromEmail').value || '').trim())) {
-      alert('Enter your verified Brevo sender email in the "From email" box first.');
-      $('#fromEmail').focus();
+    if (!isEmail(($('#hrEmail').value || '').trim())) {
+      alert('Enter your HR email above — it is used as the sender and receives replies.');
+      $('#hrEmail').focus();
       return;
     }
 
@@ -726,14 +723,12 @@
     var unresolved = q.filter(function (m) { return /\{\{/.test(m.subject + m.body); }).length;
     if (unresolved) lines.push('<div class="issue high"><span class="dot"></span><div><h5>Unfilled placeholders</h5><p>' + unresolved + ' message(s) still contain {{…}} — they will be sent literally.</p></div></div>');
 
-    var fromEmail = ($('#fromEmail').value || '').trim();
-    var fromOk = isEmail(fromEmail);
-    var needsFrom = state.smtp.mode === 'brevo' || state.smtp.mode === 'resend';
-    if (needsFrom && !fromOk) {
-      lines.push('<div class="issue high"><span class="dot"></span><div><h5>From email missing</h5><p>Enter the email you verified in Brevo in the “From email (verified in Brevo)” box — otherwise sending will fail.</p></div></div>');
+    var hrOk = isEmail(($('#hrEmail').value || '').trim());
+    if (!hrOk) {
+      lines.push('<div class="issue high"><span class="dot"></span><div><h5>HR email missing</h5><p>Enter your HR email above — it is used as the sender and receives replies.</p></div></div>');
     }
 
-    if (!missing.length && !dupes && !noSubj && !noBody && !unresolved && (!needsFrom || fromOk)) {
+    if (!missing.length && !dupes && !noSubj && !noBody && !unresolved && hrOk) {
       lines.push('<div class="issue good"><span class="dot"></span><div><h5>Check list clean</h5><p>Every recipient has an address, subject and body.</p></div></div>');
     }
     lines.push('</div>');
@@ -762,8 +757,7 @@
       body: JSON.stringify({
         messages: q.map(function (m) { return { to: m.to, subject: m.subject, body: m.body }; }),
         hrEmail: ($('#hrEmail').value || '').trim(),
-        fromEmail: ($('#fromEmail').value || '').trim(),
-        fromName: ($('#fromName').value || '').trim()
+        hrName: ($('#hrName').value || '').trim()
       })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
       .then(function (res) {
@@ -871,8 +865,7 @@
   });
 
   $('#hrEmail').addEventListener('input', function () { saveLS(LS.hrEmail, this.value.trim()); });
-  $('#fromEmail').addEventListener('input', function () { saveLS(LS.fromEmail, this.value.trim()); });
-  $('#fromName').addEventListener('input', function () { saveLS(LS.fromName, this.value.trim()); });
+  $('#hrName').addEventListener('input', function () { saveLS(LS.hrName, this.value.trim()); });
 
   $('#btnTemplates').addEventListener('click', openTemplates);
   $('#btnGenEmails').addEventListener('click', buildEmlZip);
@@ -920,8 +913,7 @@
     $('#threshold').value = t;
     $('#thVal').textContent = t;
     $('#hrEmail').value = loadLS(LS.hrEmail, '');
-    $('#fromEmail').value = loadLS(LS.fromEmail, '');
-    $('#fromName').value = loadLS(LS.fromName, '');
+    $('#hrName').value = loadLS(LS.hrName, '');
   })();
 
   global.ATS_BULK = {

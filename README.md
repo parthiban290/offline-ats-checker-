@@ -124,7 +124,7 @@ Or push to GitHub and **Import Project** at vercel.com/new — Vercel auto-detec
 BREVO_API_KEY = xkeysib-xxxxxxxxxxxxxxxx
 DRY_RUN       = true          # set to false when ready to send real mail
 ```
-Only the API key goes in Vercel. **The From email and sender name are entered by HR in the website** (in the Bulk screen → Emails panel) — they must be a sender verified in Brevo.
+Only the API key goes in Vercel. **HR name and HR email are entered in the website** (Bulk screen → Emails panel) — the HR email is used as the Brevo sender and receives candidate replies, so it must be a sender verified in Brevo.
 
 Setup:
 1. Sign up free at https://www.brevo.com
