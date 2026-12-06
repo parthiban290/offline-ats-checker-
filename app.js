@@ -35,28 +35,6 @@
     + 'produced programmed proposed provided published reduced refined reorganized resolved restored reviewed revamped saved scaled scheduled secured '
     + 'shipped simplified spearheaded standardized streamlined strengthened structured supported tested trained transformed upgraded validated').split(/\s+/));
 
-  // JD/resume boilerplate — never treated as a keyword or job title.
-  var NOISE_HEADINGS = /^(about|about the job|about us|about the role|job description|role|position|company|overview|introduction|what we do|who we are|why join|responsibilities|requirements|qualifications|skills|benefits|apply|how to apply|equal opportunity|eeo|careers|hiring|job summary|summary|description|key responsibilities|preferred|nice to have|the ideal candidate|we are looking for)\b/i;
-
-  // Domain signals used for experience comparison.
-  var DEPT_SIGNALS = [
-    { key: 'engineering', label: 'Software / Engineering', re: /\b(software|developer|engineer|backend|frontend|full.?stack|python|java|javascript|react|node|aws|docker|kubernetes|sql|git|api|microservice|devops|cloud|programming|code)\b/i },
-    { key: 'marketing', label: 'Digital Marketing', re: /\b(marketing|social media|seo|sem|google ads|meta ads|facebook|instagram|campaign|content|brand|copywriting|hubspot|analytics|lead generation|email marketing)\b/i },
-    { key: 'finance', label: 'Finance / Accounts', re: /\b(account|finance|gst|tds|audit|tally|reconcil|bookkeep|payable|receivable|tax|ifrs|gaap|payroll|financial)\b/i },
-    { key: 'hr', label: 'HR / Recruitment', re: /\b(human resources|recruit|talent|onboard|payroll|hr policies|performance management|employee relations)\b/i },
-    { key: 'sales', label: 'Sales / Business Development', re: /\b(sales|business development|crm|lead generation|negotiation|cold call|revenue|client acquisition)\b/i },
-    { key: 'operations', label: 'Operations / Supply Chain', re: /\b(operations|logistics|supply chain|procurement|inventory|warehouse|quality|six sigma|lean|sop)\b/i },
-    { key: 'design', label: 'Design / Creative', re: /\b(design|figma|photoshop|illustrator|ux|ui|wireframe|prototype|branding|creative)\b/i }
-  ];
-
-  var ACTION_VERBS = new Set(('achieved accelerated administered analyzed analysed architected audited automated built chaired coached collaborated communicated '
-    + 'completed conceived conducted configured consolidated constructed contributed converted coordinated created cut delivered deployed designed developed '
-    + 'directed documented drove earned engineered established evaluated executed expanded facilitated forecasted generated grew guided identified implemented '
-    + 'improved increased influenced initiated innovated inspected installed integrated introduced launched led leveraged maintained managed mentored migrated '
-    + 'modernized negotiated optimized optimised orchestrated organized oversaw owned partnered performed pioneered planned prepared presented prioritized '
-    + 'produced programmed proposed provided published reduced refined reorganized resolved restored reviewed revamped saved scaled scheduled secured '
-    + 'shipped simplified spearheaded standardized streamlined strengthened structured supported tested trained transformed upgraded validated').split(/\s+/));
-
   // [canonical term, category, ...aliases] — category used for department detection.
   // Categories: engineering, marketing, finance, hr, sales, operations, design, general
   var SKILLS = [
@@ -213,6 +191,8 @@
     var m = String(text || '').match(re);
     return m ? m.length : 0;
   }
+
+  function wordCountOf(s) { return (String(s).match(/\S+/g) || []).length; }
 
   function pct(x) { return Math.max(0, Math.min(100, Math.round(x))); }
 
@@ -695,17 +675,20 @@
     var experience = extractExperience(jdText, resumeText, sections);
 
     // Years score (15 points): proportional to required min
+    var hasResume = wordCountOf(resumeText) > 30;
     var yearsScore = 0;
-    if (experience.requiredMin > 0) {
+    if (!hasResume) {
+      yearsScore = 0;
+    } else if (experience.requiredMin > 0) {
       yearsScore = Math.round(Math.min(15, (experience.foundYears / experience.requiredMin) * 15));
     } else {
       yearsScore = experience.foundYears >= 3 ? 15 : (experience.foundYears > 0 ? 8 : 2);
     }
 
     // Seniority (5 pts), Department (5 pts), Title alignment (5 pts)
-    var seniorityScore = experience.levelOk ? 5 : 0;
-    var deptScore = experience.domainMatch ? 5 : 0;
-    var titleScore = experience.titleMatch ? 5 : 0;
+    var seniorityScore = hasResume && experience.levelOk ? 5 : 0;
+    var deptScore = hasResume && experience.domainMatch ? 5 : 0;
+    var titleScore = hasResume && experience.titleMatch ? 5 : 0;
     var experienceScore = yearsScore + seniorityScore + deptScore + titleScore;
 
     /* ---- structure & content (15) ---- */
