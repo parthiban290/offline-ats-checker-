@@ -443,14 +443,15 @@
     var found = Object.create(null);
     var order = [];
 
-    function add(term, alias, kind, weight) {
+    function add(term, alias, category, req, weight) {
       var key = term.toLowerCase();
       if (!found[key]) {
-        found[key] = { term: term, kind: kind, weight: weight, aliases: [alias] };
+        found[key] = { term: term, kind: category || 'skill', req: req || 'required', weight: Number(weight) || 1, aliases: [alias] };
         order.push(key);
       } else {
         if (found[key].aliases.indexOf(alias) === -1) found[key].aliases.push(alias);
-        if (weight > found[key].weight) found[key].weight = weight;
+        if (Number(weight) > found[key].weight) found[key].weight = Number(weight);
+        if (req === 'required') found[key].req = 'required';
       }
     }
 
@@ -495,23 +496,28 @@
       seenAcro[w] = 1;
       var lk = w.toLowerCase();
       if (found[lk] || claimed[lk] || FILLER.has(lk)) continue;
-      add(w, w, 'acronym', appearsInPreferredSection(lines, w) ? 'nice' : 'required', preferred ? 1.0 : 2.0);
+      var acroPreferred = appearsInPreferredSection(lines, w);
+      add(w, w, 'acronym', acroPreferred ? 'nice' : 'required', acroPreferred ? 1.0 : 2.0);
       claimFrom(w);
     }
 
-    // 4c. Frequent meaningful terms (low weight, capped)
+    // 4c. Last-resort tech/credential terms only — generic English words
+    // (guest, basic, understanding, website, posting, page, search, etc.)
+    // are intentionally NOT extracted; they are noise, not ATS keywords.
+    var TECH_ONLY = /\b(api|apis|sdk|devops|ci|cd|cloud|aws|azure|gcp|sql|nosql|html|css|js|ui|ux|qa|etl|crm|sap|erp|seo|sem|kpi|roi|b2b|b2c|saas|api|rest|graphql|docker|kubernetes|git|linux|windows|macos|excel|word|powerpoint|outlook|tableau|powerbi|jira|confluence|figma|photoshop|illustrator|salesforce|hubspot|quickbooks|xero|tally|gst|tds|ifrs|gaap|payroll|reconciliation|audit|tax|budget|forecast|soc|ga4|sdk|oauth|jwt|agile|scrum|kanban|ci\/cd)\b/i;
     var tokens = words(jdText);
     var freq = Object.create(null);
     for (var t = 0; t < tokens.length; t++) {
-      var tok = tokens[t];
-      if (tok.length < 4 || STOP.has(tok) || FILLER.has(tok) || claimed[tok]) continue;
+      var tok = tokens[t].replace(/^[.\/]+|[.\/]+$/g, '');
+      if (tok.length < 3 || STOP.has(tok) || FILLER.has(tok) || claimed[tok]) continue;
+      if (!TECH_ONLY.test(tok)) continue;
       if (/^\d+$/.test(tok)) continue;
       freq[tok] = (freq[tok] || 0) + 1;
     }
     var ranked = Object.keys(freq)
-      .filter(function (k) { return freq[k] >= 2 && !found[k]; })
+      .filter(function (k) { return freq[k] >= 1 && !found[k]; })
       .sort(function (a, b) { return freq[b] - freq[a]; })
-      .slice(0, 8);
+      .slice(0, 6);
     for (var r = 0; r < ranked.length; r++) add(ranked[r], ranked[r], 'term', 'nice', 0.5);
 
     return order.map(function (k) { return found[k]; });
@@ -723,6 +729,12 @@
     addCheck('Work Experience section', !!sections.experience,
       sections.experience ? 'Detected "' + sections.experience.heading + '"' : 'No "Work Experience" heading found.',
       2);
+    addCheck('Education section', !!sections.education,
+      sections.education ? 'Detected "' + sections.education.heading + '"' : 'No "Education" heading found.',
+      1);
+    addCheck('Skills section', !!sections.skills,
+      sections.skills ? 'Detected "' + sections.skills.heading + '"' : 'No "Skills" heading found.',
+      1);
 
     var metrics = countMatches(expText, /(\d+\s?%|\$\s?\d|₹\s?\d|€\s?\d|\b\d+([.,]\d+)?\s?(x|k|m|bn|million|billion|lakh|crore|cr)\b|\b\d{1,3}(,\d{3})+\b|\b\d{2,}(\+)?\b)/gi);
     addCheck('Quantified achievements', metrics >= 3,
