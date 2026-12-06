@@ -118,6 +118,71 @@
     { key: 'design', label: 'Design / Creative', re: /\b(design|figma|photoshop|illustrator|ux|ui|wireframe|prototype|branding|creative)\b/i }
   ];
 
+  // Synonym / abbreviation groups. Matching a term also accepts any other
+  // member of its group, so "JS" counts as JavaScript and "AP" as Accounts
+  // Payable. Purely static — no network, no external dataset.
+  var SYNONYM_GROUPS = [
+    ['accounts payable', 'ap', 'a/p'], ['accounts receivable', 'ar', 'a/r'],
+    ['javascript', 'js'], ['typescript', 'ts'], ['node.js', 'nodejs', 'node'],
+    ['react', 'react.js', 'reactjs'], ['vue', 'vue.js', 'vuejs'],
+    ['customer service', 'customer support', 'client support', 'cs'],
+    ['human resources', 'hr'], ['information technology', 'it'],
+    ['quality assurance', 'qa', 'q.a'], ['quality control', 'qc'],
+    ['business development', 'biz dev', 'bd'], ['artificial intelligence', 'ai'],
+    ['machine learning', 'ml'], ['user experience', 'ux'], ['user interface', 'ui'],
+    ['search engine optimization', 'seo'], ['social media marketing', 'smm'],
+    ['continuous integration', 'ci'], ['continuous delivery', 'cd'],
+    ['ci/cd', 'ci cd', 'continuous integration continuous delivery'],
+    ['rest api', 'rest apis', 'restful', 'rest'], ['project management', 'pm'],
+    ['product management', 'pm'], ['purchase order', 'po'],
+    ['profit and loss', 'p&l', 'pnl', 'pl'], ['research and development', 'r&d'],
+    ['key performance indicator', 'kpi'], ['key performance indicators', 'kpis'],
+    ['return on investment', 'roi'], ['statement of work', 'sow'],
+    ['service level agreement', 'sla'], ['end of day', 'eod'],
+    ['business to business', 'b2b'], ['business to consumer', 'b2c'],
+    ['software as a service', 'saas'], ['on premise', 'on-prem', 'onpremises', 'on premises'],
+    ['general ledger', 'gl'], ['accounting', 'accounts', 'account'],
+    ['reconciliation', 'reconciliations', 'reconcile', 'reconciling'],
+    ['forecast', 'forecasting', 'forecasted'], ['budget', 'budgeting', 'budgets'],
+    ['audit', 'auditing', 'audits'], ['tax', 'taxation', 'taxes'],
+    ['payroll', 'pay roll'], ['recruitment', 'recruiting', 'talent acquisition', 'hiring'],
+    ['onboarding', 'on-boarding'], ['negotiation', 'negotiating', 'negotiations'],
+    ['presentation', 'presentations', 'presenting'], ['leadership', 'leading', 'lead'],
+    ['communication', 'communications', 'communicating'],
+    ['problem solving', 'problem-solving', 'troubleshooting'],
+    ['time management', 'prioritization', 'prioritisation'],
+    ['stakeholder management', 'stakeholder engagement'],
+    ['cross functional', 'cross-functional', 'crossfunctional'],
+    ['data analysis', 'data analytics', 'analytics'],
+    ['microsoft excel', 'ms excel', 'excel'], ['microsoft office', 'ms office'],
+    ['powerpoint', 'power point', 'ms powerpoint'],
+    ['photoshop', 'adobe photoshop'], ['illustrator', 'adobe illustrator'],
+    ['figma', 'figma design'], ['wordpress', 'wp'],
+    ['google analytics', 'ga', 'ga4'], ['customer relationship management', 'crm'],
+    ['enterprise resource planning', 'erp'], ['supply chain management', 'scm'],
+    ['standard operating procedure', 'sop', 'standard operating procedures'],
+    ['root cause analysis', 'rca'], ['iso 9001', 'iso9001'],
+    ['health and safety', 'ehs', 'hse', 'ohs'], ['six sigma', '6 sigma', '6sigma'],
+    ['lean manufacturing', 'lean']
+  ];
+
+  var SYN_INDEX = Object.create(null);
+  (function () {
+    for (var g = 0; g < SYNONYM_GROUPS.length; g++) {
+      var grp = SYNONYM_GROUPS[g].map(function (x) { return normalize(x); }).filter(Boolean);
+      for (var a = 0; a < grp.length; a++) {
+        if (!SYN_INDEX[grp[a]]) SYN_INDEX[grp[a]] = [];
+        for (var b = 0; b < grp.length; b++) {
+          if (SYN_INDEX[grp[a]].indexOf(grp[b]) === -1) SYN_INDEX[grp[a]].push(grp[b]);
+        }
+      }
+    }
+  })();
+
+  function synonymsOf(term) {
+    return SYN_INDEX[normalize(term)] || [];
+  }
+
   var SECTION_DEFS = [
     { key: 'summary', label: 'Summary / Objective', pts: 2, re: /^(professional\s+)?(summary|profile|objective|about\s*(me)?|career\s+(summary|objective))\b/i },
     { key: 'experience', label: 'Work Experience', pts: 3, re: /^((work|professional|employment|relevant|industry)\s+)?(experience|employment(\s+history)?|work\s+history|career\s+history|professional\s+background)\b/i },
@@ -136,7 +201,7 @@
       .replace(/[\u2018\u2019]/g, "'")
       .replace(/[\u201C\u201D]/g, '"')
       .replace(/[\u2013\u2014]/g, '-')
-      .replace(/[^A-Za-z0-9+#.\/ ]+/g, ' ')
+      .replace(/[^A-Za-z0-9+#.\/& ]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .toLowerCase();
@@ -196,6 +261,25 @@
 
   function pct(x) { return Math.max(0, Math.min(100, Math.round(x))); }
 
+  // Plain TF cosine similarity between two texts, on stemmed content words.
+  // A provider-agnostic, dependency-free proxy for "does this resume talk about
+  // the same things as the job posting" — works fully offline.
+  function textSimilarity(aText, bText) {
+    var toks = function (t) {
+      return words(t).map(stem).filter(function (w) { return w.length > 2 && !STOP.has(w); });
+    };
+    var a = toks(aText), b = toks(bText);
+    if (!a.length || !b.length) return 0;
+    var fa = Object.create(null), fb = Object.create(null), k, key;
+    for (k = 0; k < a.length; k++) fa[a[k]] = (fa[a[k]] || 0) + 1;
+    for (k = 0; k < b.length; k++) fb[b[k]] = (fb[b[k]] || 0) + 1;
+    var dot = 0, na = 0, nb = 0;
+    for (key in fa) { na += fa[key] * fa[key]; if (fb[key]) dot += fa[key] * fb[key]; }
+    for (key in fb) { nb += fb[key] * fb[key]; }
+    if (!na || !nb) return 0;
+    return dot / (Math.sqrt(na) * Math.sqrt(nb));
+  }
+
   /* ------------------------------------------------------------------
      3. Extraction — PDF / DOCX / TXT
      ------------------------------------------------------------------ */
@@ -233,53 +317,131 @@
   }
 
   // Column heuristic: distinct left-edge clusters on the same page with
-  // items sitting side by side (overlapping vertical bands).
+  // items sitting side by side (overlapping vertical bands). Returns the x
+  // coordinate that separates the two columns, or null for a single column.
+  function columnSplitX(items) {
+    items = items.filter(function (i) { return i && i.str && i.str.trim().length > 0; });
+    if (items.length < 20) return null;
+    var totalChars = 0, i;
+    for (i = 0; i < items.length; i++) totalChars += items[i].str.trim().length;
+    if (!totalChars) return null;
+
+    var bins = {}, minX = Infinity, maxX = -Infinity;
+    for (i = 0; i < items.length; i++) {
+      var x = items[i].transform ? items[i].transform[4] : 0;
+      var key = Math.round(x / 12) * 12;
+      bins[key] = (bins[key] || 0) + items[i].str.trim().length;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+    }
+    var keys = Object.keys(bins).map(Number).sort(function (a, b) { return a - b; });
+    var clusters = [], cur = null;
+    for (i = 0; i < keys.length; i++) {
+      var k2 = keys[i];
+      if (cur && k2 - cur.end <= 24) { cur.end = k2; cur.chars += bins[k2]; cur.bins.push(k2); }
+      else { cur = { start: k2, end: k2, chars: bins[k2], bins: [k2] }; clusters.push(cur); }
+    }
+    var big = clusters.filter(function (c) { return c.chars / totalChars >= 0.14; });
+    if (big.length < 2) return null;
+
+    var width = Math.max(1, maxX - minX);
+    var a = big[0], b = big[1];
+    if ((a.start - b.start) > 0) { var t = a; a = b; b = t; }
+    var gap = b.start - a.end;
+    if (gap < width * 0.12) return null;
+
+    // side-by-side test: vertical bands shared by both clusters
+    var bandsA = {}, bandsB = {};
+    for (i = 0; i < items.length; i++) {
+      var xi = items[i].transform ? items[i].transform[4] : 0;
+      var yi = Math.round((items[i].transform ? items[i].transform[5] : 0) / 8);
+      if (xi >= a.start - 12 && xi <= a.end + 12) bandsA[yi] = 1;
+      else if (xi >= b.start - 12 && xi <= b.end + 12) bandsB[yi] = 1;
+    }
+    var shared = 0;
+    for (var kk in bandsA) if (bandsB[kk]) shared++;
+    if (shared < 4) return null;
+
+    return Math.round((a.end + b.start) / 2);
+  }
+
   function detectColumns(pagesItems) {
     for (var p = 0; p < pagesItems.length; p++) {
-      var items = pagesItems[p].filter(function (i) { return i && i.str && i.str.trim().length > 0; });
-      if (items.length < 20) continue;
-      var totalChars = 0, i;
-      for (i = 0; i < items.length; i++) totalChars += items[i].str.trim().length;
-      if (!totalChars) continue;
-
-      var bins = {}, minX = Infinity, maxX = -Infinity;
-      for (i = 0; i < items.length; i++) {
-        var x = items[i].transform ? items[i].transform[4] : 0;
-        var key = Math.round(x / 12) * 12;
-        bins[key] = (bins[key] || 0) + items[i].str.trim().length;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-      }
-      // merge neighbouring bins
-      var keys = Object.keys(bins).map(Number).sort(function (a, b) { return a - b; });
-      var clusters = [], cur = null;
-      for (i = 0; i < keys.length; i++) {
-        var k2 = keys[i];
-        if (cur && k2 - cur.end <= 24) { cur.end = k2; cur.chars += bins[k2]; cur.bins.push(k2); }
-        else { cur = { start: k2, end: k2, chars: bins[k2], bins: [k2] }; clusters.push(cur); }
-      }
-      var big = clusters.filter(function (c) { return c.chars / totalChars >= 0.14; });
-      if (big.length < 2) continue;
-
-      var width = Math.max(1, maxX - minX);
-      var a = big[0], b = big[1];
-      if ((a.start - b.start) > 0) { var t = a; a = b; b = t; }
-      var gap = b.start - a.end;
-      if (gap < width * 0.12) continue;
-
-      // side-by-side test: vertical bands shared by both clusters
-      var bandsA = {}, bandsB = {};
-      for (i = 0; i < items.length; i++) {
-        var xi = items[i].transform ? items[i].transform[4] : 0;
-        var yi = Math.round((items[i].transform ? items[i].transform[5] : 0) / 8);
-        if (xi >= a.start - 12 && xi <= a.end + 12) bandsA[yi] = 1;
-        else if (xi >= b.start - 12 && xi <= b.end + 12) bandsB[yi] = 1;
-      }
-      var shared = 0;
-      for (var kk in bandsA) if (bandsB[kk]) shared++;
-      if (shared >= 4) return true;
+      if (columnSplitX(pagesItems[p]) !== null) return true;
     }
     return false;
+  }
+
+  // Build page text from positioned items. When two columns are detected,
+  // emit the whole left column, then the whole right column, so a parser does
+  // not interleave the two streams into garbled sentences.
+  function itemsToText(items) {
+    var splitX = columnSplitX(items);
+    if (splitX === null) return groupLines(items).map(lineToText).filter(Boolean).join('\n');
+    var left = [], right = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it || typeof it.str !== 'string' || !it.str.trim()) continue;
+      var x = it.transform ? it.transform[4] : 0;
+      (x < splitX ? left : right).push(it);
+    }
+    var lt = groupLines(left).map(lineToText).filter(Boolean).join('\n');
+    var rt = groupLines(right).map(lineToText).filter(Boolean).join('\n');
+    return (lt && rt) ? (lt + '\n' + rt) : (lt || rt);
+  }
+
+  // Post-process extracted text: normalise glyphs, repair hyphenation that was
+  // split across a line break, and funnel decorative bullets into a single
+  // "- " marker so keywords are not split by exotic glyphs.
+  function cleanExtractedText(text) {
+    var s = String(text || '');
+    s = s.replace(/\u00a0/g, ' ')
+         .replace(/[\u200B-\u200D\uFEFF]/g, '')
+         .replace(/[\u2018\u2019\u2032]/g, "'")
+         .replace(/[\u201C\u201D\u2033]/g, '"')
+         .replace(/[\u2013\u2014\u2212]/g, '-');
+    // "manage-\nment" -> "management" (letter, hyphen, lowercase next line)
+    s = s.replace(/([A-Za-z])-[ \t]*\r?\n[ \t]*([a-z])/g, '$1$2');
+    // decorative bullets at the start of a line -> "- "
+    s = s.replace(/^[ \t]*[\u25AA\u25CF\u25BA\u25C6\u2756\u27A2\u27B6\u27A4\u2739\u273F\u2740\u2741\u2742\u25E6\u25D8\u25D9\u2023\u2043\u2219\u00B7]\s*/gm, '- ');
+    s = s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+    return s.trim();
+  }
+
+  // Drop running headers/footers and bare page numbers on multi-page PDFs so
+  // they are not scored as resume content.
+  function stripPageArtifacts(pageTexts) {
+    if (pageTexts.length < 2) return pageTexts;
+    var counts = Object.create(null);
+    var pageLines = pageTexts.map(function (t) { return t.split('\n'); });
+    for (var p = 0; p < pageLines.length; p++) {
+      var lines = pageLines[p].map(function (l) { return l.trim(); }).filter(Boolean);
+      var cand = lines.slice(0, 2).concat(lines.slice(-2));
+      var seen = Object.create(null);
+      for (var c = 0; c < cand.length; c++) {
+        var key = cand[c];
+        if (!key || seen[key]) continue;
+        seen[key] = 1;
+        counts[key] = (counts[key] || 0) + 1;
+      }
+    }
+    var threshold = Math.ceil(pageTexts.length * 0.6);
+    var artifacts = Object.create(null);
+    for (var k in counts) {
+      if (counts[k] >= threshold && k.length <= 60 && !isHeading(k)) artifacts[k] = 1;
+    }
+    return pageTexts.map(function (t) {
+      var lines = t.split('\n');
+      var kept = [];
+      for (var i = 0; i < lines.length; i++) {
+        var trim = lines[i].trim();
+        var edge = i < 2 || i >= lines.length - 2;
+        if (edge && /^(page\s*)?\d{1,3}(\s*(of|\/)\s*\d{1,3})?$/i.test(trim)) continue;
+        if (artifacts[trim]) continue;
+        kept.push(lines[i]);
+      }
+      return kept.join('\n');
+    });
   }
 
   function extractPdf(arrayBuffer, onProgress) {
@@ -307,8 +469,7 @@
               return page.getTextContent().then(function (tc) {
                 var items = tc.items || [];
                 pagesItems.push(items);
-                var lines = groupLines(items);
-                pageTexts.push(lines.map(lineToText).filter(Boolean).join('\n'));
+                pageTexts.push(itemsToText(items));
                 if (onProgress) onProgress(pageNum / numPages);
               });
             });
@@ -316,7 +477,7 @@
         })(p);
       }
       return chain.then(function () {
-        var text = pageTexts.join('\n\n');
+        var text = cleanExtractedText(stripPageArtifacts(pageTexts).join('\n\n'));
         var chars = text.replace(/\s/g, '').length;
         return {
           text: text,
@@ -344,7 +505,7 @@
       holder.innerHTML = html
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<\/(p|li|h[1-6]|tr)>/gi, '\n');
-      var text = holder.textContent.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      var text = cleanExtractedText(holder.textContent);
 
       var probe = global.document.createElement('div');
       probe.innerHTML = html;
@@ -373,7 +534,7 @@
   }
 
   function extractTxt(buf) {
-    var text = new TextDecoder('utf-8').decode(buf);
+    var text = cleanExtractedText(new TextDecoder('utf-8').decode(buf));
     return Promise.resolve({
       text: text,
       meta: { kind: 'txt', pages: null, chars: text.replace(/\s/g, '').length, charPerPage: null, columns: false, scanned: false, tables: null, images: null, notes: [] }
@@ -436,14 +597,16 @@
     }
 
     // 4a. Skill dictionary hits — required = in main body, nice-to-have = in preferred section.
+    // Entry shape is [term, category, ...aliases]; the category must NOT be an alias.
     for (var i = 0; i < SKILLS.length; i++) {
       var entry = SKILLS[i];
-      var aliases = entry.slice(1).concat([entry[0]]);
+      var cat = entry[1] || 'skill';
+      var aliases = entry.slice(2).concat([entry[0]]);
       for (var j = 0; j < aliases.length; j++) {
         var c = countPhrase(normFull, aliases[j]);
         if (c > 0) {
           var preferred = appearsInPreferredSection(lines, aliases[j]);
-          add(entry[0], aliases[j], entry[2] || 'skill', preferred ? 'nice' : 'required', preferred ? 1.0 : 3.0);
+          add(entry[0], aliases[j], cat, preferred ? 'nice' : 'required', preferred ? 1.0 : 3.0);
           break;
         }
       }
@@ -658,6 +821,17 @@
         if (hasPhrase(resumeTokens, kw.aliases[a])) hit = true;
       }
       if (!hit) hit = countPhrase(resumeNorm, kw.term) > 0;
+      // Accept synonyms / common abbreviations of the term or any alias.
+      if (!hit) {
+        var cand = synonymsOf(kw.term);
+        for (var ai = 0; ai < kw.aliases.length; ai++) {
+          var sy = synonymsOf(kw.aliases[ai]);
+          for (var qi = 0; qi < sy.length; qi++) if (cand.indexOf(sy[qi]) === -1) cand.push(sy[qi]);
+        }
+        for (var ci = 0; ci < cand.length && !hit; ci++) {
+          if (hasPhrase(resumeTokens, cand[ci])) hit = true;
+        }
+      }
       if (hit) {
         gotW += kw.weight;
         matched.push(kw);
@@ -668,6 +842,7 @@
     }
     var keywordCoverage = totalW > 0 ? gotW / totalW : 0;
     var keywordScore = totalW > 0 ? keywordCoverage * 40 : 0;
+    var similarity = textSimilarity(jdText, resumeText);
 
     /* ---- experience match (30) ---- */
     var sections = detectSections(resumeText);
@@ -853,6 +1028,27 @@
       suggestions.push({ level: 'good', title: 'Nothing blocking', detail: 'Formatting, sections, and keyword coverage all look healthy for this posting. Tailor two bullets per application to stay sharp.' });
     }
 
+    // Parse confidence — how far the file itself can be trusted.
+    var parseConfidence = 'high';
+    var confidenceNote = '';
+    if (meta.scanned) {
+      parseConfidence = 'low';
+      confidenceNote = 'Image-only PDF — an ATS may read little or no text, so this score is not trustworthy yet.';
+    } else if (meta.columns) {
+      parseConfidence = 'medium';
+      confidenceNote = 'Two-column layout detected — parsers can interleave the columns.';
+    } else if (meta.tables && meta.tables > 0) {
+      parseConfidence = 'medium';
+      confidenceNote = 'Tables detected — some content may be skipped by the parser.';
+    } else if (hasResume && wordCount < 120) {
+      parseConfidence = 'medium';
+      confidenceNote = 'Short resume text — treat the score as approximate.';
+    }
+
+    // Fix simulator: if every missing term were added, keyword match hits 40/40.
+    var projectedGain = (totalW > 0 && missing.length > 0) ? Math.max(0, 40 - Math.round(keywordScore)) : 0;
+    var projectedTotal = Math.max(0, Math.min(100, total + projectedGain));
+
     var genericName = false;
 
     return {
@@ -860,17 +1056,25 @@
       grade: grade,
       verdict: verdict,
       verdictTone: verdictTone,
+      confidence: { level: parseConfidence, note: confidenceNote },
       subs: [
-        { key: 'keywords', label: 'Keyword match', value: Math.round(keywordScore), max: 40 },
-        { key: 'experience', label: 'Experience match', value: Math.round(experienceScore), max: 30 },
-        { key: 'structure', label: 'Sections & contact', value: Math.round(structScore), max: 15 },
-        { key: 'format', label: 'Format safety', value: Math.round(fmt), max: 15 }
+        { key: 'keywords', label: 'Keyword match', value: Math.round(keywordScore), max: 40,
+          why: jdKeywords.length ? (matched.length + ' of ' + jdKeywords.length + ' JD terms matched (' + Math.round(keywordCoverage * 100) + '% coverage)') : 'No keywords found in the job description' },
+        { key: 'experience', label: 'Experience match', value: Math.round(experienceScore), max: 30,
+          why: 'Years ' + Math.round(yearsScore / 15 * 100) + '% · seniority ' + (seniorityScore ? 'ok' : 'gap') + ' · domain ' + (deptScore ? 'ok' : 'gap') + ' · title ' + (titleScore ? 'ok' : 'gap') },
+        { key: 'structure', label: 'Sections & contact', value: Math.round(structScore), max: 15,
+          why: structure.filter(function (c) { return c.ok; }).length + ' of ' + structure.length + ' checks passed' },
+        { key: 'format', label: 'Format safety', value: Math.round(fmt), max: 15,
+          why: fmt >= 15 ? 'No parser warnings' : (15 - fmt) + ' formatting warning(s)' }
       ],
       keywords: {
         matched: matched,
         missing: missing,
         requiredMissing: requiredMissing,
         coverage: keywordCoverage,
+        similarity: similarity,
+        projectedTotal: projectedTotal,
+        projectedGain: projectedGain,
         totalTerms: jdKeywords.length
       },
       experience: experience,
@@ -888,6 +1092,7 @@
         phone: phone,
         linkedin: linkedin,
         jdWords: words(jdText).length,
+        similarity: Math.round(similarity * 100),
         kind: meta.kind || 'text'
       },
       text: resumeText
@@ -960,13 +1165,17 @@
       + ';color:' + toneColor(rep.verdictTone) + '">Grade ' + esc(rep.grade) + '</span>'
       + '<h2>' + (rep.total >= 80 ? 'Strong match' : rep.total >= 60 ? 'Needs a pass' : 'High risk of rejection') + '</h2>'
       + '<p class="verdict">' + esc(rep.verdict) + '</p>'
+      + (rep.confidence && rep.confidence.level && rep.confidence.level !== 'high'
+          ? '<p class="conf-note ' + rep.confidence.level + '">' + esc(rep.confidence.note) + '</p>'
+          : '<p class="conf-note high">Parsed cleanly — this score reflects the full resume text.</p>')
       + '<div class="subscores">'
       + rep.subs.map(function (sub) {
         var w = (sub.value / sub.max) * 100;
         var tone = w >= 75 ? 'var(--ok)' : w >= 45 ? 'var(--warn)' : 'var(--bad)';
         return '<div class="sub"><span class="sub-label">' + esc(sub.label) + '</span>'
           + '<span class="sub-track"><span class="sub-fill" style="width:' + w.toFixed(1) + '%;background:' + tone + '"></span></span>'
-          + '<span class="sub-val">' + sub.value + ' / ' + sub.max + '</span></div>';
+          + '<span class="sub-val">' + sub.value + ' / ' + sub.max + '</span>'
+          + (sub.why ? '<span class="sub-why">' + esc(sub.why) + '</span>' : '') + '</div>';
       }).join('')
       + '</div></div></div>';
 
@@ -976,6 +1185,7 @@
       + '<div><b>' + s.words + '</b><span>Words</span></div>'
       + '<div><b>' + (s.pages ? s.pages : '—') + '</b><span>Pages</span></div>'
       + '<div><b>' + s.metrics + '</b><span>Quantified results</span></div>'
+      + '<div><b>' + (s.similarity != null ? s.similarity + '%' : '—') + '</b><span>JD relevance</span></div>'
       + '</div>';
 
     // tabs
@@ -995,6 +1205,11 @@
     html += '<div class="block"><h4>Missing from your resume <span class="rule"></span>' + missCount + '</h4>'
       + '<p class="muted small" style="margin-bottom:8px">Terms the posting asks for that an ATS will not find in your file. Add the ones you actually have.</p>'
       + '<div class="chips">' + chipList(rep.keywords.missing, 'miss', 60) + '</div></div>';
+    if (missCount > 0 && rep.keywords.projectedGain > 0) {
+      html += '<div class="projection">Add the ' + missCount + ' missing term' + (missCount > 1 ? 's' : '')
+        + ' you genuinely have and keyword match can rise from <b>' + rep.subs[0].value + '/40</b> to <b>40/40</b>'
+        + ' — lifting the overall score from <b>' + rep.total + '</b> to <b>' + rep.keywords.projectedTotal + '</b> (+' + rep.keywords.projectedGain + ').</div>';
+    }
     html += '<div class="block"><h4>Matched <span class="rule"></span>' + rep.keywords.matched.length + '</h4>'
       + '<div class="chips">' + chipList(rep.keywords.matched, 'hit', 60) + '</div></div>';
     if (rep.keywords.requiredMissing.length) {
@@ -1091,7 +1306,7 @@
   };
 
   if (typeof document === 'undefined') {
-    global.__ATS__ = { analyze: analyze, extractJdKeywords: extractJdKeywords, normalize: normalize, detectSections: detectSections, words: words, stem: stem, hasPhrase: hasPhrase };
+    global.__ATS__ = { analyze: analyze, extractJdKeywords: extractJdKeywords, normalize: normalize, detectSections: detectSections, words: words, stem: stem, hasPhrase: hasPhrase, synonymsOf: synonymsOf, textSimilarity: textSimilarity, cleanExtractedText: cleanExtractedText, columnSplitX: columnSplitX, itemsToText: itemsToText };
     if (typeof module !== 'undefined' && module.exports) module.exports = global.__ATS__;
     return;
   }

@@ -183,6 +183,13 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .sub-track { display: block; height: 7px; background: #eef1f7; border-radius: 99px; overflow: hidden; }
 .sub-fill { display: block; height: 7px; min-width: 2px; border-radius: 99px; transition: width .5s ease; }
 .sub-val { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-soft); font-weight: 600; }
+.sub-why { grid-column: 1 / -1; font-size: 11px; color: var(--ink-faint); margin-top: -4px; line-height: 1.35; }
+.conf-note { font-size: 12px; margin-top: 8px; padding: 6px 9px; border-radius: 7px; display: inline-block; }
+.conf-note.high { color: var(--ok); background: var(--ok-soft); }
+.conf-note.medium { color: #8a6100; background: var(--warn-soft); }
+.conf-note.low { color: var(--bad); background: var(--bad-soft); font-weight: 600; }
+.projection { margin: 2px 0 14px; padding: 9px 12px; border-radius: 8px; background: var(--brand-soft); border: 1px solid #dfe4f5; color: var(--ink-soft); font-size: 12.5px; line-height: 1.45; }
+.projection b { color: var(--brand); }
 
 /* ---------------- tabs ---------------- */
 .tabs { display: flex; gap: 2px; margin: 18px 0 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }

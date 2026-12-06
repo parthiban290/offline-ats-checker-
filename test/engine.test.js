@@ -66,5 +66,21 @@ const hi = ATS.analyze(S.jd, S.resume + '\nSAP FICO, Power BI, Six Sigma, Lean, 
 console.log('boosted score', hi.total, hi.grade);
 ok(hi.total >= rep.total, 'adding missing keywords does not lower the score', [rep.total, hi.total]);
 
+console.log('\n== parsing + matching intelligence ==');
+ok(ATS.cleanExtractedText('man-\nagement') === 'management', 'hyphenation repaired across line break');
+ok(ATS.cleanExtractedText('\u25aa Built X') === '- Built X', 'decorative bullet normalised');
+ok(ATS.synonymsOf('js').indexOf('javascript') !== -1, 'synonym: js -> javascript');
+ok(ATS.synonymsOf('ap').indexOf('accounts payable') !== -1, 'synonym: ap -> accounts payable');
+ok(ATS.textSimilarity('react python sql', 'react python sql developer') > 0.5, 'similar texts score high');
+ok(ATS.textSimilarity('welding forklift', 'python react sql') === 0, 'disjoint texts score 0');
+ok(ATS.columnSplitX([{ str: 'x', transform: [1, 0, 0, 10, 0, 0] }]) === null, 'single-column not flagged');
+
+const synRep = ATS.analyze(
+  'We need someone with customer service experience and strong communication. 2+ years.',
+  'Summary\n2+ years in client support and communication.\nWork Experience\nClient support agent.',
+  { kind: 'docx', tables: 0, images: 0 }
+);
+ok(synRep.keywords.matched.some(k => /Customer Service/i.test(k.term)), 'synonym match: client support -> Customer Service');
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
