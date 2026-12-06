@@ -734,6 +734,16 @@
       dateRanges >= 2 ? dateRanges + ' date ranges found' : 'Fewer than 2 "2021 - 2024" style date ranges.', 2,
       dateRanges >= 2 ? 'yes' : 'warn');
 
+    var verbs = 0;
+    var seenVerbs = Object.create(null);
+    var rt = words(resumeText);
+    for (var v = 0; v < rt.length; v++) {
+      if (ACTION_VERBS.has(rt[v]) && !seenVerbs[rt[v]]) { seenVerbs[rt[v]] = 1; verbs++; }
+    }
+    addCheck('Strong action verbs', verbs >= 8,
+      verbs >= 8 ? verbs + ' distinct action verbs' : 'Only ' + verbs + ' action verbs — start bullets with built, led, reduced, delivered…',
+      2, verbs >= 8 ? 'yes' : 'warn');
+
     structScore = Math.min(15, structScore);
 
     /* ---- format / parser safety (15) ---- */
@@ -820,8 +830,8 @@
         detail: requiredMissing.slice(0, 14).map(function (k) { return k.term; }).join(', ') + (requiredMissing.length > 14 ? '…' : '') + '. Put each in your Skills line and, ideally, inside a bullet that says what you did with it.'
       });
     }
-    if (coverage < 0.6 && totalW > 0) {
-      suggestions.push({ level: 'high', title: 'Keyword coverage is ' + Math.round(coverage * 100) + '%', detail: 'Mirror the job posting\'s own wording for the skills you genuinely have — parsers match terms, not synonyms.' });
+    if (keywordCoverage < 0.6 && totalW > 0) {
+      suggestions.push({ level: 'high', title: 'Keyword coverage is ' + Math.round(keywordCoverage * 100) + '%', detail: 'Mirror the job posting\'s own wording for the skills you genuinely have — parsers match terms, not synonyms.' });
     }
     if (metrics < 3) {
       suggestions.push({ level: 'med', title: 'Add measurable outcomes', detail: 'Rewrite 3 bullets as "Did X using Y, which cut Z by 22%". Numbers survive both ATS scoring and human skim-reading.' });
