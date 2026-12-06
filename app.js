@@ -1007,7 +1007,7 @@
     var exp = rep.experience;
     html += '<div class="tabpane" data-pane="experience" hidden><div class="block"><h4>Experience match vs job description <span class="rule"></span></h4>'
       + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">'
-      + '<div class="issues"><div class="issue ' + (exp.yearsOk ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Years of experience</h5><p>'
+      + '<div class="issue ' + (exp.yearsOk ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Years of experience</h5><p>'
       + 'JD asks: ' + (exp.requiredMin ? exp.requiredMin + (exp.requiredMax > exp.requiredMin ? '–' + exp.requiredMax : '+') + ' years' : 'not specified')
       + ' · Resume shows: ' + exp.foundYears + ' year(s).</p></div></div>'
       + '<div class="issue ' + (exp.levelOk ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Seniority level</h5><p>'
