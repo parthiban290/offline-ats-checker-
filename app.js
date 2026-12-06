@@ -10,6 +10,7 @@
      1. Language data
      ------------------------------------------------------------------ */
 
+  // Stop words + JD boilerplate that must never be treated as skills/keywords.
   var STOP = new Set(('a about above across after again against all also am an and any are as at be because been before being below between both by '
     + 'can could did do does doing down during each few for from further had has have having he her here hers herself him himself his how i if in into is '
     + 'it its itself just me more most my myself no nor not now of off on once only or other our ours ourselves out over own same she should so some such '
@@ -17,7 +18,36 @@
     + 'while who whom why will with would you your yours yourself yourselves etc via per using use used within upon among may might must shall able '
     + 'role work working works job position candidate candidates ideal preferred required requirements responsibilities qualifications experience years year '
     + 'team teams company companies looking seeking join plus strong good excellent new help including well also opportunity opportunities applicant applicants '
-    + 'apply application day days month months time full part based must-have nice have has had we\'ll our our ' ).split(/\s+/));
+    + 'apply application day days month months time full part based must-have nice have has had we\'ll our our '
+    + 'job description job duties roles responsibilities requirements qualifications preferred skills experience '
+    + 'the company we are we offer our team join us apply today career opportunity equal opportunity eeoc '
+    ).split(/\s+/));
+
+  // Generic filler that should never become a standalone keyword.
+  var NOISE_HEADINGS = /^(about|about the job|about us|about the role|job description|role|position|company|overview|introduction|what we do|who we are|why join us|responsibilities|requirements|qualifications|skills|benefits|apply|how to apply|equal opportunity|eeoc|careers|hiring|job summary|job description|key responsibilities|preferred|nice to have|the ideal candidate|we are looking for)\b/i;
+
+  // Action verbs weighted for resume strength scoring.
+  var ACTION_VERBS = new Set(('achieved accelerated administered analyzed analysed architected audited automated built chaired coached collaborated communicated '
+    + 'completed conceived conducted configured consolidated constructed contributed converted coordinated created cut delivered deployed designed developed '
+    + 'directed documented drove earned engineered established evaluated executed expanded facilitated forecasted generated grew guided identified implemented '
+    + 'improved increased influenced initiated innovated inspected installed integrated introduced launched led leveraged maintained managed mentored migrated '
+    + 'modernized negotiated optimized optimised orchestrated organized oversaw owned partnered performed pioneered planned prepared presented prioritized '
+    + 'produced programmed proposed provided published reduced refined reorganized resolved restored reviewed revamped saved scaled scheduled secured '
+    + 'shipped simplified spearheaded standardized streamlined strengthened structured supported tested trained transformed upgraded validated').split(/\s+/));
+
+  // JD/resume boilerplate — never treated as a keyword or job title.
+  var NOISE_HEADINGS = /^(about|about the job|about us|about the role|job description|role|position|company|overview|introduction|what we do|who we are|why join|responsibilities|requirements|qualifications|skills|benefits|apply|how to apply|equal opportunity|eeo|careers|hiring|job summary|summary|description|key responsibilities|preferred|nice to have|the ideal candidate|we are looking for)\b/i;
+
+  // Domain signals used for experience comparison.
+  var DEPT_SIGNALS = [
+    { key: 'engineering', label: 'Software / Engineering', re: /\b(software|developer|engineer|backend|frontend|full.?stack|python|java|javascript|react|node|aws|docker|kubernetes|sql|git|api|microservice|devops|cloud|programming|code)\b/i },
+    { key: 'marketing', label: 'Digital Marketing', re: /\b(marketing|social media|seo|sem|google ads|meta ads|facebook|instagram|campaign|content|brand|copywriting|hubspot|analytics|lead generation|email marketing)\b/i },
+    { key: 'finance', label: 'Finance / Accounts', re: /\b(account|finance|gst|tds|audit|tally|reconcil|bookkeep|payable|receivable|tax|ifrs|gaap|payroll|financial)\b/i },
+    { key: 'hr', label: 'HR / Recruitment', re: /\b(human resources|recruit|talent|onboard|payroll|hr policies|performance management|employee relations)\b/i },
+    { key: 'sales', label: 'Sales / Business Development', re: /\b(sales|business development|crm|lead generation|negotiation|cold call|revenue|client acquisition)\b/i },
+    { key: 'operations', label: 'Operations / Supply Chain', re: /\b(operations|logistics|supply chain|procurement|inventory|warehouse|quality|six sigma|lean|sop)\b/i },
+    { key: 'design', label: 'Design / Creative', re: /\b(design|figma|photoshop|illustrator|ux|ui|wireframe|prototype|branding|creative)\b/i }
+  ];
 
   var ACTION_VERBS = new Set(('achieved accelerated administered analyzed analysed architected audited automated built chaired coached collaborated communicated '
     + 'completed conceived conducted configured consolidated constructed contributed converted coordinated created cut delivered deployed designed developed '
@@ -27,45 +57,87 @@
     + 'produced programmed proposed provided published reduced refined reorganized resolved restored reviewed revamped saved scaled scheduled secured '
     + 'shipped simplified spearheaded standardized streamlined strengthened structured supported tested trained transformed upgraded validated').split(/\s+/));
 
-  // [canonical term, ...aliases] — aliases are matched case-insensitively as phrases
+  // [canonical term, category, ...aliases] — category used for department detection.
+  // Categories: engineering, marketing, finance, hr, sales, operations, design, general
   var SKILLS = [
-    ['JavaScript', 'js'], ['TypeScript'], ['React', 'react.js', 'reactjs'], ['Next.js', 'nextjs'], ['Vue', 'vue.js', 'vuejs'],
-    ['Angular', 'angularjs'], ['Node.js', 'nodejs', 'node'], ['Express', 'express.js'], ['Python'], ['Django'], ['Flask'], ['FastAPI'],
-    ['Java'], ['Spring Boot', 'springboot', 'spring'], ['C#', 'csharp'], ['.NET', 'dotnet', 'asp.net'], ['PHP'], ['Laravel'], ['Ruby', 'ruby on rails'],
-    ['Go', 'golang'], ['Rust'], ['Kotlin'], ['Swift'], ['Flutter'], ['React Native'], ['Dart'],
-    ['HTML', 'html5'], ['CSS', 'css3'], ['Sass', 'scss'], ['Tailwind', 'tailwindcss'], ['Bootstrap'], ['jQuery'],
-    ['SQL'], ['MySQL'], ['PostgreSQL', 'postgres'], ['MongoDB', 'mongo'], ['Redis'], ['Oracle'], ['SQL Server', 'mssql'], ['SQLite'],
-    ['NoSQL'], ['Elasticsearch', 'elastic search'], ['GraphQL'], ['REST API', 'rest apis', 'restful', 'rest'], ['Microservices'], ['gRPC'],
-    ['AWS', 'amazon web services'], ['Azure'], ['GCP', 'google cloud'], ['Docker'], ['Kubernetes', 'k8s'], ['Terraform'], ['Ansible'],
-    ['Jenkins'], ['CI/CD', 'ci cd', 'continuous integration', 'continuous delivery'], ['Git'], ['GitHub'], ['GitLab'], ['Bitbucket'],
-    ['Linux'], ['Bash', 'shell scripting'], ['Nginx'], ['Apache'], ['Serverless'], ['Lambda'],
-    ['Machine Learning', 'ml'], ['Deep Learning'], ['NLP', 'natural language processing'], ['Computer Vision'],
-    ['TensorFlow'], ['PyTorch'], ['Scikit-learn', 'sklearn'], ['Pandas'], ['NumPy'], ['OpenAI'], ['LLM', 'large language models'],
-    ['Data Analysis', 'data analytics'], ['Data Science'], ['Power BI', 'powerbi'], ['Tableau'], ['Excel', 'ms excel', 'advanced excel', 'microsoft excel'],
-    ['Pivot Tables', 'pivot table'], ['VLOOKUP', 'vlookup'], ['Macros', 'vba'], ['Google Sheets'], ['Looker', 'looker studio'], ['ETL'],
-    ['Snowflake'], ['BigQuery'], ['Spark', 'apache spark'], ['Hadoop'], ['Airflow'], ['dbt'], ['Kafka'],
-    ['Agile'], ['Scrum'], ['Kanban'], ['Jira'], ['Confluence'], ['SAFe'], ['Waterfall'], ['SDLC'], ['Stakeholder Management', 'stakeholder'],
-    ['Project Management', 'project manager'], ['Product Management'], ['Roadmap'], ['Sprint Planning', 'sprint'],
-    ['Requirements Gathering', 'business requirements', 'brd'], ['Business Analysis', 'business analyst'], ['UAT', 'user acceptance testing'],
-    ['Salesforce'], ['HubSpot'], ['SAP'], ['Oracle ERP'], ['Zoho'], ['Tally', 'tally erp'], ['QuickBooks', 'quickbooks online'], ['Xero'],
-    ['GST'], ['TDS'], ['Taxation', 'tax'], ['Audit', 'auditing'], ['Bookkeeping', 'book keeping'], ['Accounts Payable', 'ap'], ['Accounts Receivable', 'ar'],
-    ['Financial Reporting', 'financial statements'], ['Budgeting', 'budget'], ['Forecasting'], ['Variance Analysis'], ['Reconciliation', 'bank reconciliation'],
-    ['P&L', 'profit and loss'], ['IFRS'], ['GAAP'], ['Costing'], ['Payroll'],
-    ['Figma'], ['Adobe Photoshop', 'photoshop'], ['Adobe Illustrator', 'illustrator'], ['Adobe XD'], ['Sketch'], ['Canva'], ['InDesign'],
-    ['UX', 'user experience'], ['UI', 'user interface'], ['Wireframe', 'wireframing'], ['Prototyping', 'prototype'], ['Design System'],
-    ['SEO', 'search engine optimization'], ['SEM'], ['Google Analytics', 'ga4'], ['Google Ads', 'adwords'], ['Meta Ads', 'facebook ads'],
-    ['Content Marketing'], ['Copywriting'], ['Email Marketing', 'mailchimp'], ['Social Media'], ['CRM'], ['Lead Generation'],
-    ['Customer Service', 'customer support', 'client servicing'], ['Customer Success'], ['Sales', 'selling'], ['Negotiation'], ['Cold Calling'],
-    ['Recruitment', 'talent acquisition', 'hiring'], ['Onboarding'], ['HRIS'], ['HR Policies', 'human resources'], ['Performance Management'],
-    ['Operations'], ['Logistics'], ['Supply Chain'], ['Procurement', 'purchasing'], ['Inventory Management', 'inventory'],
-    ['Quality Assurance', 'qa'], ['Quality Control', 'qc'], ['Six Sigma'], ['Lean'], ['ISO 9001', 'iso'], ['SOP', 'standard operating procedures'],
-    ['Process Improvement'], ['Root Cause Analysis', 'rca'], ['5S'], ['Health and Safety', 'ehs', 'hse'],
-    ['Microsoft Office', 'ms office'], ['Word', 'ms word'], ['PowerPoint', 'powerpoint', 'ms powerpoint'], ['Outlook'], ['Visio'],
-    ['Python scripting'], ['Automation'], ['Testing', 'unit testing'], ['Selenium'], ['Cypress'], ['Playwright'], ['Jest'], ['Manual Testing'],
-    ['Load Testing'], ['Postman'], ['Swagger'], ['OAuth'], ['JWT'], ['Security', 'cybersecurity'], ['Penetration Testing', 'pen test'],
-    ['Networking'], ['TCP/IP'], ['VPN'], ['Firewall'], ['Active Directory'], ['Windows Server'], ['VMware'], ['Backup and Recovery'],
-    ['Technical Writing', 'documentation'], ['Presentation Skills', 'presentations'], ['Problem Solving'], ['Communication Skills'],
-    ['Leadership'], ['Mentoring'], ['Cross-functional Collaboration', 'cross functional'], ['Time Management'], ['Multitasking']
+    ['JavaScript', 'engineering', 'js'], ['TypeScript', 'engineering'], ['React', 'engineering', 'react.js', 'reactjs'],
+    ['Next.js', 'engineering', 'nextjs'], ['Vue', 'engineering', 'vue.js', 'vuejs'], ['Angular', 'engineering', 'angularjs'],
+    ['Node.js', 'engineering', 'nodejs', 'node'], ['Express', 'engineering', 'express.js'], ['Python', 'engineering'],
+    ['Django', 'engineering'], ['Flask', 'engineering'], ['FastAPI', 'engineering'], ['Java', 'engineering'],
+    ['Spring Boot', 'engineering', 'springboot', 'spring'], ['C#', 'engineering', 'csharp'], ['.NET', 'engineering', 'dotnet', 'asp.net'],
+    ['PHP', 'engineering'], ['Laravel', 'engineering'], ['Ruby', 'engineering', 'ruby on rails'], ['Go', 'engineering', 'golang'],
+    ['Rust', 'engineering'], ['Kotlin', 'engineering'], ['Swift', 'engineering'], ['Flutter', 'engineering'],
+    ['React Native', 'engineering'], ['Dart', 'engineering'], ['HTML', 'engineering', 'html5'], ['CSS', 'engineering', 'css3'],
+    ['Sass', 'engineering', 'scss'], ['Tailwind', 'engineering', 'tailwindcss'], ['Bootstrap', 'engineering'], ['jQuery', 'engineering'],
+    ['SQL', 'engineering'], ['MySQL', 'engineering'], ['PostgreSQL', 'engineering', 'postgres'], ['MongoDB', 'engineering', 'mongo'],
+    ['Redis', 'engineering'], ['Oracle', 'engineering'], ['SQL Server', 'engineering', 'mssql'], ['SQLite', 'engineering'],
+    ['NoSQL', 'engineering'], ['Elasticsearch', 'engineering', 'elastic search'], ['GraphQL', 'engineering'],
+    ['REST API', 'engineering', 'rest apis', 'restful', 'rest'], ['Microservices', 'engineering'], ['gRPC', 'engineering'],
+    ['AWS', 'engineering', 'amazon web services'], ['Azure', 'engineering'], ['GCP', 'engineering', 'google cloud'],
+    ['Docker', 'engineering'], ['Kubernetes', 'engineering', 'k8s'], ['Terraform', 'engineering'], ['Ansible', 'engineering'],
+    ['Jenkins', 'engineering'], ['CI/CD', 'engineering', 'ci cd', 'continuous integration', 'continuous delivery'],
+    ['Git', 'engineering'], ['GitHub', 'engineering'], ['GitLab', 'engineering'], ['Bitbucket', 'engineering'],
+    ['Linux', 'engineering'], ['Bash', 'engineering', 'shell scripting'], ['Nginx', 'engineering'], ['Apache', 'engineering'],
+    ['Serverless', 'engineering'], ['Lambda', 'engineering'], ['Machine Learning', 'engineering', 'ml'],
+    ['Deep Learning', 'engineering'], ['NLP', 'engineering', 'natural language processing'], ['Computer Vision', 'engineering'],
+    ['TensorFlow', 'engineering'], ['PyTorch', 'engineering'], ['Scikit-learn', 'engineering', 'sklearn'], ['Pandas', 'engineering'],
+    ['NumPy', 'engineering'], ['OpenAI', 'engineering'], ['LLM', 'engineering', 'large language models'],
+    ['Data Analysis', 'engineering', 'data analytics'], ['Data Science', 'engineering'], ['Power BI', 'engineering', 'powerbi'],
+    ['Tableau', 'engineering'], ['Excel', 'engineering', 'ms excel', 'advanced excel', 'microsoft excel'],
+    ['Pivot Tables', 'engineering', 'pivot table'], ['VLOOKUP', 'engineering', 'vlookup'], ['Macros', 'engineering', 'vba'],
+    ['Google Sheets', 'engineering'], ['Looker', 'engineering', 'looker studio'], ['ETL', 'engineering'],
+    ['Snowflake', 'engineering'], ['BigQuery', 'engineering'], ['Spark', 'engineering', 'apache spark'],
+    ['Hadoop', 'engineering'], ['Airflow', 'engineering'], ['dbt', 'engineering'], ['Kafka', 'engineering'],
+    ['Agile', 'engineering'], ['Scrum', 'engineering'], ['Kanban', 'engineering'], ['Jira', 'engineering'],
+    ['Confluence', 'engineering'], ['SAFe', 'engineering'], ['Waterfall', 'engineering'], ['SDLC', 'engineering'],
+    ['Stakeholder Management', 'engineering', 'stakeholder'], ['Project Management', 'engineering', 'project manager'],
+    ['Product Management', 'engineering'], ['Roadmap', 'engineering'], ['Sprint Planning', 'engineering', 'sprint'],
+    ['Requirements Gathering', 'engineering', 'business requirements', 'brd'], ['Business Analysis', 'engineering', 'business analyst'],
+    ['UAT', 'engineering', 'user acceptance testing'], ['Salesforce', 'sales'], ['HubSpot', 'sales'],
+    ['SAP', 'finance', 'oracle erp'], ['Zoho', 'sales'], ['Tally', 'finance', 'tally erp'], ['QuickBooks', 'finance', 'quickbooks online'],
+    ['Xero', 'finance'], ['GST', 'finance'], ['TDS', 'finance'], ['Taxation', 'finance', 'tax'], ['Audit', 'finance', 'auditing'],
+    ['Bookkeeping', 'finance', 'book keeping'], ['Accounts Payable', 'finance', 'ap'], ['Accounts Receivable', 'finance', 'ar'],
+    ['Financial Reporting', 'finance', 'financial statements'], ['Budgeting', 'finance', 'budget'], ['Forecasting', 'finance'],
+    ['Variance Analysis', 'finance'], ['Reconciliation', 'finance', 'bank reconciliation'], ['P&L', 'finance', 'profit and loss'],
+    ['IFRS', 'finance'], ['GAAP', 'finance'], ['Costing', 'finance'], ['Payroll', 'finance'],
+    ['Figma', 'design'], ['Adobe Photoshop', 'design', 'photoshop'], ['Adobe Illustrator', 'design', 'illustrator'],
+    ['Adobe XD', 'design'], ['Sketch', 'design'], ['Canva', 'design'], ['InDesign', 'design'], ['UX', 'design', 'user experience'],
+    ['UI', 'design', 'user interface'], ['Wireframe', 'design', 'wireframing'], ['Prototyping', 'design', 'prototype'],
+    ['Design System', 'design'], ['SEO', 'marketing', 'search engine optimization'], ['SEM', 'marketing'],
+    ['Google Analytics', 'marketing', 'ga4'], ['Google Ads', 'marketing', 'adwords'], ['Meta Ads', 'marketing', 'facebook ads'],
+    ['Content Marketing', 'marketing'], ['Copywriting', 'marketing'], ['Email Marketing', 'marketing', 'mailchimp'],
+    ['Social Media', 'marketing'], ['CRM', 'sales'], ['Lead Generation', 'sales'], ['Customer Service', 'sales', 'customer support'],
+    ['Customer Success', 'sales'], ['Sales', 'sales', 'selling'], ['Negotiation', 'sales'], ['Cold Calling', 'sales'],
+    ['Recruitment', 'hr', 'talent acquisition', 'hiring'], ['Onboarding', 'hr'], ['HRIS', 'hr'],
+    ['HR Policies', 'hr', 'human resources'], ['Performance Management', 'hr'], ['Operations', 'operations'],
+    ['Logistics', 'operations'], ['Supply Chain', 'operations'], ['Procurement', 'operations', 'purchasing'],
+    ['Inventory Management', 'operations', 'inventory'], ['Quality Assurance', 'operations', 'qa'],
+    ['Quality Control', 'operations', 'qc'], ['Six Sigma', 'operations'], ['Lean', 'operations'], ['ISO 9001', 'operations', 'iso'],
+    ['SOP', 'operations', 'standard operating procedures'], ['Process Improvement', 'operations'],
+    ['Root Cause Analysis', 'operations', 'rca'], ['5S', 'operations'], ['Health and Safety', 'operations', 'ehs', 'hse'],
+    ['Microsoft Office', 'general', 'ms office'], ['Word', 'general', 'ms word'], ['PowerPoint', 'general', 'powerpoint'],
+    ['Outlook', 'general'], ['Visio', 'general'], ['Python scripting', 'engineering'], ['Automation', 'engineering'],
+    ['Testing', 'engineering', 'unit testing'], ['Selenium', 'engineering'], ['Cypress', 'engineering'],
+    ['Playwright', 'engineering'], ['Jest', 'engineering'], ['Manual Testing', 'engineering'], ['Load Testing', 'engineering'],
+    ['Postman', 'engineering'], ['Swagger', 'engineering'], ['OAuth', 'engineering'], ['JWT', 'engineering'],
+    ['Security', 'engineering', 'cybersecurity'], ['Penetration Testing', 'engineering', 'pen test'],
+    ['Networking', 'engineering'], ['TCP/IP', 'engineering'], ['VPN', 'engineering'], ['Firewall', 'engineering'],
+    ['Active Directory', 'engineering'], ['Windows Server', 'engineering'], ['VMware', 'engineering'],
+    ['Backup and Recovery', 'engineering'], ['Technical Writing', 'general', 'documentation'],
+    ['Presentation Skills', 'general', 'presentations'], ['Problem Solving', 'general'],
+    ['Communication Skills', 'general'], ['Leadership', 'general'], ['Mentoring', 'general'],
+    ['Cross-functional Collaboration', 'general', 'cross functional'], ['Time Management', 'general'], ['Multitasking', 'general']
+  ];
+
+  // Department detection signals used to compare JD vs resume domain.
+  var DEPT_SIGNALS = [
+    { key: 'engineering', label: 'Software / Engineering', re: /\b(software|developer|engineer|backend|frontend|full.?stack|python|java|javascript|react|node|aws|docker|kubernetes|sql|git|api|microservice|devops|cloud|programming|code)\b/i },
+    { key: 'marketing', label: 'Digital Marketing', re: /\b(marketing|social media|seo|sem|google ads|meta ads|facebook|instagram|campaign|content|brand|copywriting|hubspot|analytics|lead generation|email marketing)\b/i },
+    { key: 'finance', label: 'Finance / Accounts', re: /\b(account|finance|gst|tds|audit|tally|reconcil|bookkeep|payable|receivable|tax|ifrs|gaap|payroll|financial)\b/i },
+    { key: 'hr', label: 'HR / Recruitment', re: /\b(human resources|recruit|talent|onboard|payroll|hr policies|performance management|employee relations)\b/i },
+    { key: 'sales', label: 'Sales / Business Development', re: /\b(sales|business development|crm|lead generation|negotiation|cold call|revenue|client acquisition)\b/i },
+    { key: 'operations', label: 'Operations / Supply Chain', re: /\b(operations|logistics|supply chain|procurement|inventory|warehouse|quality|six sigma|lean|sop)\b/i },
+    { key: 'design', label: 'Design / Creative', re: /\b(design|figma|photoshop|illustrator|ux|ui|wireframe|prototype|branding|creative)\b/i }
   ];
 
   var SECTION_DEFS = [
@@ -382,16 +454,15 @@
       }
     }
 
-    // 4a. Skill dictionary hits
+    // 4a. Skill dictionary hits — required = in main body, nice-to-have = in preferred section.
     for (var i = 0; i < SKILLS.length; i++) {
       var entry = SKILLS[i];
       var aliases = entry.slice(1).concat([entry[0]]);
       for (var j = 0; j < aliases.length; j++) {
         var c = countPhrase(normFull, aliases[j]);
         if (c > 0) {
-          var preferred = false;
-          if (c > 0) preferred = appearsInPreferredSection(lines, aliases[j]);
-          add(entry[0], aliases[j], 'skill', preferred ? 1.5 : 3);
+          var preferred = appearsInPreferredSection(lines, aliases[j]);
+          add(entry[0], aliases[j], entry[2] || 'skill', preferred ? 'nice' : 'required', preferred ? 1.0 : 3.0);
           break;
         }
       }
@@ -424,7 +495,7 @@
       seenAcro[w] = 1;
       var lk = w.toLowerCase();
       if (found[lk] || claimed[lk] || FILLER.has(lk)) continue;
-      add(w, w, 'acronym', appearsInPreferredSection(lines, w) ? 1.2 : 2);
+      add(w, w, 'acronym', appearsInPreferredSection(lines, w) ? 'nice' : 'required', preferred ? 1.0 : 2.0);
       claimFrom(w);
     }
 
@@ -441,7 +512,7 @@
       .filter(function (k) { return freq[k] >= 2 && !found[k]; })
       .sort(function (a, b) { return freq[b] - freq[a]; })
       .slice(0, 8);
-    for (var r = 0; r < ranked.length; r++) add(ranked[r], ranked[r], 'term', 0.5);
+    for (var r = 0; r < ranked.length; r++) add(ranked[r], ranked[r], 'term', 'nice', 0.5);
 
     return order.map(function (k) { return found[k]; });
   }
@@ -497,13 +568,100 @@
     return lines.slice(start + 1, end).join('\n');
   }
 
+  /* Pull a plausible job title from the first non-boilerplate line of a JD. */
+  function extractJobTitle(jdText) {
+    var lines = String(jdText || '').split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i].trim().replace(/^[#*\-\s]+/, '').replace(/[|,]+$/, '').trim();
+      if (!l || l.length > 80 || l.length < 3) continue;
+      if (NOISE_HEADINGS.test(l)) continue;
+      if (/\b(we are|we're|you will|you'll|our team|looking for|responsibilities|requirements|years|experience)\b/i.test(l)) continue;
+      if (/@|https?:|www\./i.test(l)) continue;
+      var parts = l.split(/\s+/).length;
+      if (parts > 10) continue;
+      return l.replace(/\s*[-–—|·]\s*(remote|hybrid|[A-Z][a-z]+,\s*[A-Z]{2}).*$/i, '').trim();
+    }
+    return '';
+  }
+
+  /* Compare experience signals between the JD and resume. */
+  function extractExperience(jdText, resumeText, sections) {
+    var jd = String(jdText || '');
+    var resume = String(resumeText || '');
+    var expText = sectionText(resume, sections, 'experience') || resume;
+
+    // Required years: "3+ years", "3-5 years", "minimum 2 years"
+    var yrMatch = /(?:(\d{1,2})\s*\+?\s*(?:-|–|to)?\s*(\d{1,2})?\s*years?\s*(?:of\s*)?(?:relevant\s*)?experience|experience\s*(?:of\s*)?(?:at least\s*)?(\d{1,2})\s*\+?\s*years?)/i.exec(jd);
+    var requiredMin = yrMatch ? parseInt(yrMatch[1] || yrMatch[3] || '0', 10) : 0;
+    var requiredMax = yrMatch && yrMatch[2] ? parseInt(yrMatch[2], 10) : requiredMin;
+
+    // Resume years: explicit statement or date-range union.
+    var explicit = /(?:(\d{1,2})\s*\+?\s*years?\s*(?:of\s*)?(?:professional\s*)?(?:relevant\s*)?experience)/i.exec(resume);
+    var rangeYears = 0;
+    var re = /\b((?:19|20)\d{2})\s*(?:-|–|to)\s*((?:19|20)\d{2}|present|current|now)\b/gi;
+    var m;
+    var currentYear = new Date().getFullYear();
+    while ((m = re.exec(resume)) !== null) {
+      var start = parseInt(m[1], 10);
+      var end = /present|current|now/i.test(m[2]) ? currentYear : parseInt(m[2], 10);
+      if (end >= start && end - start <= 40) rangeYears += (end - start);
+    }
+    var foundYears = explicit ? parseInt(explicit[1], 10) : rangeYears;
+
+    // Seniority.
+    var jdLevel = /\b(senior|lead|manager|director|head|principal|architect|staff)\b/i.test(jd) ? 'senior'
+      : /\b(junior|fresher|graduate|entry.?level|intern|trainee|assistant)\b/i.test(jd) ? 'junior' : 'mid';
+    var resumeLevel = /\b(senior|lead|manager|director|head|principal|architect|staff)\b/i.test(expText) ? 'senior'
+      : /\b(junior|fresher|graduate|entry.?level|intern|trainee|assistant)\b/i.test(expText) ? 'junior' : 'mid';
+
+    // Domain.
+    function detectDomain(t) {
+      var hits = [];
+      for (var d = 0; d < DEPT_SIGNALS.length; d++) {
+        if (DEPT_SIGNALS[d].re.test(t)) hits.push(DEPT_SIGNALS[d]);
+      }
+      return hits;
+    }
+    var jdDomains = detectDomain(jd);
+    var resumeDomains = detectDomain(expText + ' ' + (sections.skills ? sectionText(resume, sections, 'skills') : ''));
+    var domainMatch = jdDomains.some(function (a) { return resumeDomains.some(function (b) { return a.key === b.key; }); });
+
+    var title = extractJobTitle(jd);
+    var titleTokens = words(title).filter(function (w) { return w.length > 3 && !STOP.has(w); }).map(stem);
+    var expStem = stemAll(words(expText));
+    var titleHits = 0;
+    for (var t = 0; t < titleTokens.length; t++) {
+      for (var e = 0; e < expStem.length; e++) {
+        if (tokenEq(expStem[e], titleTokens[t])) { titleHits++; break; }
+      }
+    }
+    var titleMatch = titleTokens.length ? (titleHits / titleTokens.length >= 0.5) : false;
+
+    return {
+      requiredMin: requiredMin,
+      requiredMax: requiredMax,
+      foundYears: foundYears,
+      yearsOk: requiredMin === 0 || foundYears >= requiredMin,
+      jdLevel: jdLevel,
+      resumeLevel: resumeLevel,
+      levelOk: jdLevel === resumeLevel || (jdLevel === 'senior' && resumeLevel === 'mid' && foundYears >= requiredMax),
+      jdDomains: jdDomains.map(function (d) { return d.label; }),
+      resumeDomains: resumeDomains.map(function (d) { return d.label; }),
+      domainMatch: domainMatch || jdDomains.length === 0,
+      title: title,
+      titleMatch: titleMatch || !title,
+      titleHits: titleHits,
+      titleTokens: titleTokens.length
+    };
+  }
+
   function analyze(jdText, resumeText, meta) {
     meta = meta || {};
     var resumeNorm = normalize(resumeText);
     var resumeTokens = stemAll(words(resumeText));
     var jdKeywords = extractJdKeywords(jdText);
 
-    /* ---- keyword match (60) ---- */
+    /* ---- keyword match (40) ---- */
     var totalW = 0, gotW = 0;
     var matched = [], missing = [], requiredMissing = [];
     for (var i = 0; i < jdKeywords.length; i++) {
@@ -519,14 +677,32 @@
         matched.push(kw);
       } else {
         missing.push(kw);
-        if (kw.kind === 'skill' && kw.weight >= 2.5) requiredMissing.push(kw);
+        if (kw.req === 'required') requiredMissing.push(kw);
       }
     }
-    var coverage = totalW > 0 ? gotW / totalW : 0;
-    var keywordScore = totalW > 0 ? coverage * 60 : 0;
+    var keywordCoverage = totalW > 0 ? gotW / totalW : 0;
+    var keywordScore = totalW > 0 ? keywordCoverage * 40 : 0;
 
-    /* ---- structure (25) ---- */
+    /* ---- experience match (30) ---- */
     var sections = detectSections(resumeText);
+    var expText = sectionText(resumeText, sections, 'experience') || resumeText;
+    var experience = extractExperience(jdText, resumeText, sections);
+
+    // Years score (15 points): proportional to required min
+    var yearsScore = 0;
+    if (experience.requiredMin > 0) {
+      yearsScore = Math.round(Math.min(15, (experience.foundYears / experience.requiredMin) * 15));
+    } else {
+      yearsScore = experience.foundYears >= 3 ? 15 : (experience.foundYears > 0 ? 8 : 2);
+    }
+
+    // Seniority (5 pts), Department (5 pts), Title alignment (5 pts)
+    var seniorityScore = experience.levelOk ? 5 : 0;
+    var deptScore = experience.domainMatch ? 5 : 0;
+    var titleScore = experience.titleMatch ? 5 : 0;
+    var experienceScore = yearsScore + seniorityScore + deptScore + titleScore;
+
+    /* ---- structure & content (15) ---- */
     var structure = [];
     var structScore = 0;
 
@@ -540,41 +716,27 @@
     var linkedin = /linkedin\.com\/in\/[A-Za-z0-9\-_%]+/i.test(resumeText);
     var location = /\b[A-Z][a-z]{2,},\s?[A-Z][a-z]{2,}\b/.test(resumeText) || /\b(remote|hybrid)\b/i.test(resumeText);
 
-    addCheck('Email address', !!email, email ? email : 'No email found — parsers use this as the record key.', 3);
-    addCheck('Phone number', !!phone, phone ? String(phone).trim() : 'No parsable phone number found (use digits with a country code).', 2.5);
-    addCheck('LinkedIn profile', linkedin, linkedin ? 'Found' : 'Optional, but recruiters look for it.', 2);
-    addCheck('Location (City, State)', location, location ? 'Found' : 'Add "City, State" near your name — location filters silently drop resumes without it.', 1.5);
+    addCheck('Email address', !!email, email ? email : 'No email found — parsers use this as the record key.', 4);
+    addCheck('Phone number', !!phone, phone ? String(phone).trim() : 'No parsable phone number found.', 3);
+    addCheck('LinkedIn profile', linkedin, linkedin ? 'Found' : 'Optional — recruiters look for it.', 2);
+    addCheck('Location (City, State)', location, location ? 'Found' : 'Add "City, State" near your name — location filters drop resumes without it.', 2);
+    addCheck('Work Experience section', !!sections.experience,
+      sections.experience ? 'Detected "' + sections.experience.heading + '"' : 'No "Work Experience" heading found.',
+      2);
 
-    for (var si = 0; si < SECTION_DEFS.length; si++) {
-      var def = SECTION_DEFS[si];
-      var present = !!sections[def.key];
-      addCheck(def.label + ' section', present,
-        present ? 'Detected heading "' + sections[def.key].heading + '"' : 'No standard "' + def.label + '" heading detected.',
-        def.pts);
-    }
-
-    var expText = sectionText(resumeText, sections, 'experience') || resumeText;
     var metrics = countMatches(expText, /(\d+\s?%|\$\s?\d|₹\s?\d|€\s?\d|\b\d+([.,]\d+)?\s?(x|k|m|bn|million|billion|lakh|crore|cr)\b|\b\d{1,3}(,\d{3})+\b|\b\d{2,}(\+)?\b)/gi);
     addCheck('Quantified achievements', metrics >= 3,
-      metrics >= 3 ? metrics + ' measurable results found' : (metrics ? 'Only ' + metrics + ' measurable result(s) — aim for 3+' : 'No numbers, %, or money amounts found in your experience bullets.'),
+      metrics >= 3 ? metrics + ' measurable results found' : (metrics ? 'Only ' + metrics + ' measurable result(s) — aim for 3+' : 'No numbers, %, or money amounts in experience.'),
       2, metrics >= 3 ? 'yes' : (metrics ? 'warn' : 'no'));
 
     var dateRanges = countMatches(resumeText, /\b(19|20)\d{2}\s*(-|–|to)\s*((19|20)\d{2}|present|current|now)\b/gi);
     addCheck('Dated employment history', dateRanges >= 2,
-      dateRanges >= 2 ? dateRanges + ' date ranges found' : 'Fewer than 2 "2021 - 2024" style ranges — parsers read dates to build your timeline.', 2,
+      dateRanges >= 2 ? dateRanges + ' date ranges found' : 'Fewer than 2 "2021 - 2024" style date ranges.', 2,
       dateRanges >= 2 ? 'yes' : 'warn');
 
-    var verbs = 0;
-    var seenVerbs = Object.create(null);
-    var rt = words(resumeText);
-    for (var v = 0; v < rt.length; v++) {
-      if (ACTION_VERBS.has(rt[v]) && !seenVerbs[rt[v]]) { seenVerbs[rt[v]] = 1; verbs++; }
-    }
-    addCheck('Strong action verbs', verbs >= 8,
-      verbs >= 8 ? verbs + ' distinct action verbs' : 'Only ' + verbs + ' action verbs — start bullets with built, led, reduced, delivered…',
-      2, verbs >= 8 ? 'yes' : 'warn');
+    structScore = Math.min(15, structScore);
 
-    structScore = Math.min(25, structScore);
+    /* ---- format / parser safety (15) ---- */
 
     /* ---- format / parser safety (15) ---- */
     var format = [];
@@ -639,15 +801,15 @@
     }
 
     /* ---- totals ---- */
-    var total = Math.round(keywordScore + structScore + fmt);
+    var total = Math.round(keywordScore + experienceScore + structScore + fmt);
     total = Math.max(0, Math.min(100, total));
     var grade = total >= 90 ? 'A' : total >= 80 ? 'B+' : total >= 70 ? 'B' : total >= 60 ? 'C' : total >= 45 ? 'D' : 'F';
     var verdictTone = total >= 80 ? 'ok' : total >= 60 ? 'warn' : 'bad';
     var verdict = total >= 80
-      ? 'Strong match — this resume should clear keyword screening for this role.'
+      ? 'Strong match — this resume should clear screening for this role.'
       : total >= 60
-        ? 'Decent match. Tighten the missing keywords and the flagged sections and you are in the shortlist range.'
-        : 'Weak match. The gaps below are the reason — fix the high-priority items first, then re-run.';
+        ? 'Decent match. Fix the missing keywords and experience gaps below and you are in the shortlist range.'
+        : 'Weak match. Fix the high-priority gaps below first, then re-run.';
 
     /* ---- suggestions ---- */
     var suggestions = [];
@@ -694,17 +856,19 @@
       verdict: verdict,
       verdictTone: verdictTone,
       subs: [
-        { key: 'keywords', label: 'Keyword match', value: Math.round(keywordScore), max: 60 },
-        { key: 'structure', label: 'Sections & content', value: Math.round(structScore), max: 25 },
+        { key: 'keywords', label: 'Keyword match', value: Math.round(keywordScore), max: 40 },
+        { key: 'experience', label: 'Experience match', value: Math.round(experienceScore), max: 30 },
+        { key: 'structure', label: 'Sections & contact', value: Math.round(structScore), max: 15 },
         { key: 'format', label: 'Format safety', value: Math.round(fmt), max: 15 }
       ],
       keywords: {
         matched: matched,
         missing: missing,
         requiredMissing: requiredMissing,
-        coverage: coverage,
+        coverage: keywordCoverage,
         totalTerms: jdKeywords.length
       },
+      experience: experience,
       structure: structure,
       format: format,
       suggestions: suggestions,
@@ -814,6 +978,7 @@
     var warnCount = rep.format.filter(function (f) { return f.level !== 'good'; }).length;
     html += '<div class="tabs" role="tablist">'
       + '<button class="tab active" data-tab="keywords" role="tab">Keywords<span class="count">' + missCount + '</span></button>'
+      + '<button class="tab" data-tab="experience" role="tab">Experience</button>'
       + '<button class="tab" data-tab="structure" role="tab">Sections<span class="count">' + rep.structure.filter(function (c) { return !c.ok; }).length + '</span></button>'
       + '<button class="tab" data-tab="format" role="tab">Format<span class="count">' + warnCount + '</span></button>'
       + '<button class="tab" data-tab="suggestions" role="tab">Fix list<span class="count">' + rep.suggestions.length + '</span></button>'
@@ -832,6 +997,25 @@
         + '<div class="chips">' + chipList(rep.keywords.requiredMissing, 'soft', 40) + '</div></div>';
     }
     html += '</div>';
+
+    // experience pane
+    var exp = rep.experience;
+    html += '<div class="tabpane" data-pane="experience" hidden><div class="block"><h4>Experience match vs job description <span class="rule"></span></h4>'
+      + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">'
+      + '<div class="issues"><div class="issue ' + (exp.yearsOk ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Years of experience</h5><p>'
+      + 'JD asks: ' + (exp.requiredMin ? exp.requiredMin + (exp.requiredMax > exp.requiredMin ? '–' + exp.requiredMax : '+') + ' years' : 'not specified')
+      + ' · Resume shows: ' + exp.foundYears + ' year(s).</p></div></div>'
+      + '<div class="issue ' + (exp.levelOk ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Seniority level</h5><p>'
+      + 'JD: ' + esc(exp.jdLevel) + ' · Resume: ' + esc(exp.resumeLevel) + '.</p></div></div>'
+      + '<div class="issue ' + (exp.domainMatch ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Department / domain</h5><p>'
+      + 'JD: ' + esc(exp.jdDomains.join(', ') || 'not specified') + ' · Resume: ' + esc(exp.resumeDomains.join(', ') || 'not detected') + '.</p></div></div>'
+      + '<div class="issue ' + (exp.titleMatch ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Job title alignment</h5><p>'
+      + 'JD title: "' + esc(exp.title) + '" · Match: ' + (exp.titleMatch ? 'yes' : 'no') + '.</p></div></div>'
+      + '</div>'
+      + '<div class="block"><h4>Missing core keywords <span class="rule"></span>' + rep.keywords.requiredMissing.length + '</h4>'
+      + '<p class="muted small" style="margin-bottom:8px">Required terms the posting asks for that are missing from your resume.</p>'
+      + '<div class="chips">' + chipList(rep.keywords.requiredMissing, 'soft', 40) + '</div></div>'
+      + '</div></div>';
 
     // structure pane
     html += '<div class="tabpane" data-pane="structure" hidden><div class="checks">';
