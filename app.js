@@ -107,15 +107,58 @@
     ['Cross-functional Collaboration', 'general', 'cross functional'], ['Time Management', 'general'], ['Multitasking', 'general']
   ];
 
+  // Professional certifications and licences — matched like skills.
+  var CERTIFICATIONS = [
+    ['CPA', 'finance', 'certified public accountant'], ['CFA', 'finance', 'chartered financial analyst'],
+    ['CA', 'finance', 'chartered accountant'], ['CS', 'finance', 'company secretary'],
+    ['CMA', 'finance', 'cost and management accountant'], ['ACCA', 'finance'],
+    ['PMP', 'general', 'project management professional'], ['PRINCE2', 'general'],
+    ['CSM', 'general', 'certified scrum master', 'scrum master'],
+    ['CISA', 'general', 'certified information systems auditor'],
+    ['CISSP', 'general', 'certified information systems security professional'],
+    ['CCNA', 'engineering', 'cisco certified network associate'], ['ITIL', 'general'],
+    ['Six Sigma Green Belt', 'operations', 'green belt'],
+    ['Six Sigma Black Belt', 'operations', 'black belt'],
+    ['SHRM', 'hr', 'shrm-cp', 'shrm-scp'], ['AWS Certified', 'engineering'],
+    ['Azure Certified', 'engineering'], ['CKA', 'engineering', 'certified kubernetes administrator'],
+    ['Google Analytics Certified', 'marketing'], ['HubSpot Certified', 'marketing'],
+    ['Salesforce Certified', 'sales'], ['CFP', 'finance', 'certified financial planner'],
+    ['NEBOSH', 'operations']
+  ];
+
+  var ALL_SKILLS = SKILLS.concat(CERTIFICATIONS);
+
   // Department detection signals used to compare JD vs resume domain.
   var DEPT_SIGNALS = [
     { key: 'engineering', label: 'Software / Engineering', re: /\b(software|developer|engineer|backend|frontend|full.?stack|python|java|javascript|react|node|aws|docker|kubernetes|sql|git|api|microservice|devops|cloud|programming|code)\b/i },
+    { key: 'data', label: 'Data / Analytics', re: /\b(data scien|data analyst|machine learning|deep learning|nlp|analytics|etl|warehouse|big data|statistic|tableau|power bi|pandas|tensorflow|pytorch)\b/i },
+    { key: 'devops', label: 'DevOps / Cloud', re: /\b(devops|sre|site reliability|kubernetes|docker|terraform|ansible|ci\/cd|jenkins|aws|azure|gcp|cloud infrastructure)\b/i },
+    { key: 'qa', label: 'Quality Assurance / Testing', re: /\b(quality assurance|qa engineer|test automation|selenium|cypress|playwright|manual testing|test cases|regression test)\b/i },
+    { key: 'security', label: 'Cybersecurity', re: /\b(cybersecurity|security engineer|penetration test|soc analyst|infosec|risk assess|vulnerability|firewall|siem)\b/i },
     { key: 'marketing', label: 'Digital Marketing', re: /\b(marketing|social media|seo|sem|google ads|meta ads|facebook|instagram|campaign|content|brand|copywriting|hubspot|analytics|lead generation|email marketing)\b/i },
     { key: 'finance', label: 'Finance / Accounts', re: /\b(account|finance|gst|tds|audit|tally|reconcil|bookkeep|payable|receivable|tax|ifrs|gaap|payroll|financial)\b/i },
-    { key: 'hr', label: 'HR / Recruitment', re: /\b(human resources|recruit|talent|onboard|payroll|hr policies|performance management|employee relations)\b/i },
-    { key: 'sales', label: 'Sales / Business Development', re: /\b(sales|business development|crm|lead generation|negotiation|cold call|revenue|client acquisition)\b/i },
+    { key: 'accounting', label: 'Accounting', re: /\b(bookkeep|accounts payable|accounts receivable|general ledger|journal entr|reconciliation|month.?end close|statutory audit|cost accounting)\b/i },
+    { key: 'banking', label: 'Banking / Financial Services', re: /\b(banking|credit analysis|loan|underwriting|wealth management|portfolio|investment|treasury|kyc|aml|mutual fund)\b/i },
+    { key: 'insurance', label: 'Insurance', re: /\b(insurance|actuar|claims|policyholder|underwriting|reinsurance|premium)\b/i },
+    { key: 'hr', label: 'HR / Recruitment', re: /\b(human resources|recruit|talent|onboard|payroll|hr policies|performance management|employee relations|compensation|benefits)\b/i },
+    { key: 'sales', label: 'Sales / Business Development', re: /\b(sales|business development|crm|lead generation|negotiation|cold call|revenue|client acquisition|account executive|territory)\b/i },
+    { key: 'customer', label: 'Customer Support / Success', re: /\b(customer service|customer support|customer success|help ?desk|call cent|contact cent|technical support|client relations)\b/i },
     { key: 'operations', label: 'Operations / Supply Chain', re: /\b(operations|logistics|supply chain|procurement|inventory|warehouse|quality|six sigma|lean|sop)\b/i },
-    { key: 'design', label: 'Design / Creative', re: /\b(design|figma|photoshop|illustrator|ux|ui|wireframe|prototype|branding|creative)\b/i }
+    { key: 'manufacturing', label: 'Manufacturing / Production', re: /\b(manufactur|production|assembly|machin|cnc|plant|shop floor|lean manufactur|iso 9001|maintenance)\b/i },
+    { key: 'design', label: 'Design / Creative', re: /\b(design|figma|photoshop|illustrator|ux|ui|wireframe|prototype|branding|creative|graphic)\b/i },
+    { key: 'product', label: 'Product Management', re: /\b(product manager|product owner|roadmap|product lifecycle|backlog|user story|product strategy)\b/i },
+    { key: 'project', label: 'Project / Program Management', re: /\b(project manager|program manager|pmp|prince2|project plan|delivery manager|scrum master)\b/i },
+    { key: 'consulting', label: 'Consulting', re: /\b(consultant|consulting|advisory|strategy|engagement|client deliverable)\b/i },
+    { key: 'healthcare', label: 'Healthcare', re: /\b(clinical|patient|nursing|medical|pharma|healthcare|hospital|hipaa|emr|ehr)\b/i },
+    { key: 'education', label: 'Education / Training', re: /\b(teacher|trainer|curriculum|instruction|lecturer|academic|tutor|education)\b/i },
+    { key: 'legal', label: 'Legal / Compliance', re: /\b(legal|paralegal|attorney|law firm|compliance|contract|litigation|regulatory|gdpr)\b/i },
+    { key: 'hospitality', label: 'Hospitality / Travel', re: /\b(hospitality|hotel|restaurant|food service|tourism|travel|front desk|housekeeping)\b/i },
+    { key: 'retail', label: 'Retail / E-commerce', re: /\b(retail|e-?commerce|merchandising|category management|point of sale|shopify|amazon seller)\b/i },
+    { key: 'construction', label: 'Construction / Real Estate', re: /\b(construction|civil engineer|site engineer|real estate|property|architect|contractor|estimation|autocad)\b/i },
+    { key: 'telecom', label: 'Telecom', re: /\b(telecom|network engineer|4g|5g|lte|fiber|rf planning|wireless)\b/i },
+    { key: 'administration', label: 'Administration / Office', re: /\b(administrative|office manager|executive assistant|scheduling|receptionist|data entry|calendar)\b/i },
+    { key: 'government', label: 'Government / Public Sector', re: /\b(government|public sector|municipal|policy|public administration|regulatory affairs)\b/i },
+    { key: 'nonprofit', label: 'Nonprofit / NGO', re: /\b(nonprofit|non-profit|ngo|fundrais|volunteer|grant writing|charity)\b/i }
   ];
 
   // Synonym / abbreviation groups. Matching a term also accepts any other
@@ -163,7 +206,28 @@
     ['standard operating procedure', 'sop', 'standard operating procedures'],
     ['root cause analysis', 'rca'], ['iso 9001', 'iso9001'],
     ['health and safety', 'ehs', 'hse', 'ohs'], ['six sigma', '6 sigma', '6sigma'],
-    ['lean manufacturing', 'lean']
+    ['lean manufacturing', 'lean'],
+    // Seniority / role abbreviations (ESCO/O*NET-inspired)
+    ['senior', 'sr', 'snr'], ['junior', 'jr', 'jnr'], ['manager', 'mgr'],
+    ['director', 'dir'], ['engineer', 'eng'], ['developer', 'dev'],
+    ['administrator', 'admin'], ['assistant', 'asst'], ['supervisor', 'supvr'],
+    ['accountant', 'acct'], ['representative', 'rep'], ['coordinator', 'coord'],
+    ['executive', 'exec'], ['specialist', 'spec'], ['technology', 'tech'],
+    ['management', 'mgmt'], ['department', 'dept'], ['approximately', 'approx'],
+    ['vice president', 'vp'], ['chief executive officer', 'ceo'],
+    ['chief financial officer', 'cfo'], ['chief technology officer', 'cto'],
+    ['chief operating officer', 'coo'], ['human resources', 'human resource'],
+    ['quality management system', 'qms'], ['salesforce crm', 'salesforce'],
+    ['e-commerce', 'ecommerce'], ['api', 'apis'], ['frontend', 'front end', 'front-end'],
+    ['backend', 'back end', 'back-end'], ['full stack', 'fullstack', 'full-stack'],
+    ['devops', 'dev ops'], ['associate degree', 'associated degree'],
+    ['bachelor of commerce', 'b.com', 'bcom'], ['master of business administration', 'mba'],
+    ['chartered accountant', 'ca'], ['company secretary', 'cs'],
+    ['certified public accountant', 'cpa'], ['cost and management accountant', 'cma'],
+    ['project management professional', 'pmp'], ['scrum master', 'csm'],
+    ['certified information systems auditor', 'cisa'],
+    ['certified information systems security professional', 'cissp'],
+    ['six sigma green belt', 'green belt'], ['six sigma black belt', 'black belt']
   ];
 
   var SYN_INDEX = Object.create(null);
@@ -212,12 +276,22 @@
   }
 
   function stem(w) {
-    if (w.length > 5 && /ies$/.test(w)) return w.slice(0, -3) + 'y';
-    if (w.length > 5 && /(sses|xes|ches|shes)$/.test(w)) return w.slice(0, -2);
-    if (w.length > 4 && /s$/.test(w) && !/(ss|us|is)$/.test(w)) return w.slice(0, -1);
-    if (w.length > 6 && /ing$/.test(w)) return w.slice(0, -3);
-    if (w.length > 5 && /ed$/.test(w)) return w.slice(0, -2);
-    return w;
+    var s = String(w);
+    if (s.length <= 3) return s;
+    if (/ies$/.test(s) && s.length > 4) s = s.slice(0, -3) + 'y';
+    else if (/(sses|xes|ches|shes)$/.test(s)) s = s.slice(0, -2);
+    else if (/s$/.test(s) && !/(ss|us|is)$/.test(s) && s.length > 3) s = s.slice(0, -1);
+    if (/ing$/.test(s) && s.length > 5) {
+      s = s.slice(0, -3);
+      if (/([bdfgmnprt])\1$/.test(s)) s = s.slice(0, -1);
+    } else if (/ed$/.test(s) && s.length > 4) {
+      s = s.slice(0, -2);
+    }
+    if (/ments$/.test(s) && s.length > 6) s = s.slice(0, -5);
+    else if (/ment$/.test(s) && s.length > 5) s = s.slice(0, -4);
+    if (/ly$/.test(s) && s.length > 5) s = s.slice(0, -2);
+    if (/e$/.test(s) && s.length > 4) s = s.slice(0, -1);
+    return s;
   }
 
   function stemAll(tokens) { return tokens.map(stem); }
@@ -264,18 +338,35 @@
   // Plain TF cosine similarity between two texts, on stemmed content words.
   // A provider-agnostic, dependency-free proxy for "does this resume talk about
   // the same things as the job posting" — works fully offline.
+  function canonicalToken(w) {
+    var grp = SYN_INDEX[w];
+    return (grp && grp[0]) || w;
+  }
+
+  // Synonym-normalised TF-IDF cosine between two texts. Mapping tokens to a
+  // canonical synonym first means "JS react" and "JavaScript react" score as a
+  // match. Offline, dependency-free — a lexical-semantic proxy for meaning.
   function textSimilarity(aText, bText) {
     var toks = function (t) {
-      return words(t).map(stem).filter(function (w) { return w.length > 2 && !STOP.has(w); });
+      return words(t).map(stem).map(canonicalToken).filter(function (w) {
+        return w.length > 2 && !STOP.has(w);
+      });
     };
     var a = toks(aText), b = toks(bText);
     if (!a.length || !b.length) return 0;
     var fa = Object.create(null), fb = Object.create(null), k, key;
     for (k = 0; k < a.length; k++) fa[a[k]] = (fa[a[k]] || 0) + 1;
     for (k = 0; k < b.length; k++) fb[b[k]] = (fb[b[k]] || 0) + 1;
+    var keys = Object.create(null);
+    for (key in fa) keys[key] = 1;
+    for (key in fb) keys[key] = 1;
     var dot = 0, na = 0, nb = 0;
-    for (key in fa) { na += fa[key] * fa[key]; if (fb[key]) dot += fa[key] * fb[key]; }
-    for (key in fb) { nb += fb[key] * fb[key]; }
+    for (key in keys) {
+      var df = (fa[key] ? 1 : 0) + (fb[key] ? 1 : 0);
+      var idf = Math.log(3 / (df + 1)) + 1;
+      var va = (fa[key] || 0) * idf, vb = (fb[key] || 0) * idf;
+      dot += va * vb; na += va * va; nb += vb * vb;
+    }
     if (!na || !nb) return 0;
     return dot / (Math.sqrt(na) * Math.sqrt(nb));
   }
@@ -479,7 +570,8 @@
       return chain.then(function () {
         var text = cleanExtractedText(stripPageArtifacts(pageTexts).join('\n\n'));
         var chars = text.replace(/\s/g, '').length;
-        return {
+        var looksScanned = numPages > 0 && (chars / numPages) < 60;
+        var result = {
           text: text,
           meta: {
             kind: 'pdf',
@@ -487,12 +579,29 @@
             chars: chars,
             charPerPage: numPages ? Math.round(chars / numPages) : 0,
             columns: detectColumns(pagesItems),
-            scanned: numPages > 0 && (chars / numPages) < 60,
+            scanned: looksScanned,
             tables: null,
             images: null,
             notes: []
           }
         };
+        // OCR seam: if the PDF has no usable text layer and the page supplies an
+        // ocrPdf(pdf, opts) adapter (e.g. Tesseract.js rendering pages to canvas),
+        // use it. Nothing is bundled, so privacy/offline stays intact.
+        var ai = global.ATS_AI;
+        if (looksScanned && ai && typeof ai.ocrPdf === 'function') {
+          return Promise.resolve(ai.ocrPdf(pdf, { numPages: numPages })).then(function (ocrText) {
+            if (ocrText && String(ocrText).replace(/\s/g, '').length > chars) {
+              var cleaned = cleanExtractedText(String(ocrText));
+              result.text = cleaned;
+              result.meta.chars = cleaned.replace(/\s/g, '').length;
+              result.meta.scanned = false;
+              result.meta.notes.push('Recovered via OCR adapter');
+            }
+            return result;
+          }).catch(function () { return result; });
+        }
+        return result;
       }).then(function (r) { try { pdf.destroy(); } catch (e) {} return r; });
     });
   }
@@ -598,8 +707,8 @@
 
     // 4a. Skill dictionary hits — required = in main body, nice-to-have = in preferred section.
     // Entry shape is [term, category, ...aliases]; the category must NOT be an alias.
-    for (var i = 0; i < SKILLS.length; i++) {
-      var entry = SKILLS[i];
+    for (var i = 0; i < ALL_SKILLS.length; i++) {
+      var entry = ALL_SKILLS[i];
       var cat = entry[1] || 'skill';
       var aliases = entry.slice(2).concat([entry[0]]);
       for (var j = 0; j < aliases.length; j++) {
@@ -675,7 +784,10 @@
         if (JD_PREFERRED.test(line)) preferred = true;
         else if (/requirement|responsibilit|qualification|skills|experience|what you|about the role|must/i.test(line)) preferred = false;
       }
-      if (needle && normalize(line).indexOf(needle) !== -1) return preferred;
+      if (needle && normalize(line).indexOf(needle) !== -1) {
+        if (/must[\s-]?have|required|essential|mandatory|minimum/i.test(line)) return false;
+        return preferred;
+      }
     }
     return false;
   }
@@ -733,35 +845,73 @@
     return '';
   }
 
+  // Robust date helpers — parse month/year tokens and union overlapping
+  // employment intervals so concurrent roles are not double-counted.
+  var MONTH_INDEX = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
+
+  function parseMonthYear(s) {
+    if (!s) return null;
+    s = String(s).trim();
+    if (/present|current|now|today/i.test(s)) {
+      var d = new Date();
+      return d.getFullYear() + d.getMonth() / 12;
+    }
+    var ym = /((?:19|20)\d{2})/.exec(s);
+    if (!ym) return null;
+    var year = parseInt(ym[1], 10);
+    var mon = 0;
+    var mm = /([A-Za-z]{3,9})/.exec(s);
+    if (mm) {
+      var key = mm[1].slice(0, 4).toLowerCase();
+      if (key === 'sept') key = 'sep';
+      if (MONTH_INDEX[key] != null) mon = MONTH_INDEX[key];
+    }
+    return year + mon / 12;
+  }
+
+  function unionYears(intervals) {
+    if (!intervals.length) return 0;
+    intervals.sort(function (a, b) { return a[0] - b[0]; });
+    var total = 0, curS = intervals[0][0], curE = intervals[0][1];
+    for (var i = 1; i < intervals.length; i++) {
+      if (intervals[i][0] <= curE + 0.01) { if (intervals[i][1] > curE) curE = intervals[i][1]; }
+      else { total += (curE - curS); curS = intervals[i][0]; curE = intervals[i][1]; }
+    }
+    total += (curE - curS);
+    return total;
+  }
+
   /* Compare experience signals between the JD and resume. */
   function extractExperience(jdText, resumeText, sections) {
     var jd = String(jdText || '');
     var resume = String(resumeText || '');
     var expText = sectionText(resume, sections, 'experience') || resume;
 
-    // Required years: "3+ years", "3-5 years", "minimum 2 years"
-    var yrMatch = /(?:(\d{1,2})\s*\+?\s*(?:-|–|to)?\s*(\d{1,2})?\s*years?\s*(?:of\s*)?(?:relevant\s*)?experience|experience\s*(?:of\s*)?(?:at least\s*)?(\d{1,2})\s*\+?\s*years?)/i.exec(jd);
-    var requiredMin = yrMatch ? parseInt(yrMatch[1] || yrMatch[3] || '0', 10) : 0;
-    var requiredMax = yrMatch && yrMatch[2] ? parseInt(yrMatch[2], 10) : requiredMin;
+    // Required years: "3+ years", "3-5 years", "minimum 2 years", "3.5 yrs"
+    var yrMatch = /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:-|–|to)?\s*(\d{1,2}(?:\.\d)?)?\s*(?:years?|yrs?)(?:\s*(?:of\s*)?(?:relevant\s*)?(?:experience|work))?/i.exec(jd);
+    var requiredMin = yrMatch ? parseFloat(yrMatch[1]) : 0;
+    var requiredMax = (yrMatch && yrMatch[2]) ? parseFloat(yrMatch[2]) : requiredMin;
 
-    // Resume years: explicit statement or date-range union.
-    var explicit = /(?:(\d{1,2})\s*\+?\s*years?\s*(?:of\s*)?(?:professional\s*)?(?:relevant\s*)?experience)/i.exec(resume);
-    var rangeYears = 0;
-    var re = /\b((?:19|20)\d{2})\s*(?:-|–|to)\s*((?:19|20)\d{2}|present|current|now)\b/gi;
+    // Resume years: explicit statement, plus the union of dated roles.
+    var explicitM = /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)(?:\s*(?:of\s*)?(?:professional\s*|relevant\s*|total\s*)?(?:work\s*)?experience)?/i.exec(resume);
+    var explicitYears = explicitM ? parseFloat(explicitM[1]) : null;
+
+    var intervals = [];
+    var re = /\b((?:[A-Za-z]{3,9}[.,]?\s+)?(?:19|20)\d{2})\s*(?:-|–|—|to|until|through)\s*((?:[A-Za-z]{3,9}[.,]?\s+)?(?:19|20)\d{2}|present|current|now|today)\b/gi;
     var m;
-    var currentYear = new Date().getFullYear();
     while ((m = re.exec(resume)) !== null) {
-      var start = parseInt(m[1], 10);
-      var end = /present|current|now/i.test(m[2]) ? currentYear : parseInt(m[2], 10);
-      if (end >= start && end - start <= 40) rangeYears += (end - start);
+      var s2 = parseMonthYear(m[1]);
+      var e2 = parseMonthYear(m[2]);
+      if (s2 != null && e2 != null && e2 >= s2 && (e2 - s2) <= 45) intervals.push([s2, e2]);
     }
-    var foundYears = explicit ? parseInt(explicit[1], 10) : rangeYears;
+    var unionY = unionYears(intervals);
+    var foundYears = Math.round(Math.max(explicitYears || 0, unionY) * 10) / 10;
 
-    // Seniority.
-    var jdLevel = /\b(senior|lead|manager|director|head|principal|architect|staff)\b/i.test(jd) ? 'senior'
-      : /\b(junior|fresher|graduate|entry.?level|intern|trainee|assistant)\b/i.test(jd) ? 'junior' : 'mid';
-    var resumeLevel = /\b(senior|lead|manager|director|head|principal|architect|staff)\b/i.test(expText) ? 'senior'
-      : /\b(junior|fresher|graduate|entry.?level|intern|trainee|assistant)\b/i.test(expText) ? 'junior' : 'mid';
+    // Seniority (accept Sr./Jr. and executive abbreviations).
+    var SENIOR_RE = /\b(senior|sr\.?|snr|lead|manager|mgr|director|head|principal|architect|staff|vp|vice president|chief|ceo|cfo|cto|coo)\b/i;
+    var JUNIOR_RE = /\b(junior|jr\.?|jnr|fresher|graduate|entry.?level|intern|trainee|assistant|asst|associate)\b/i;
+    var jdLevel = SENIOR_RE.test(jd) ? 'senior' : JUNIOR_RE.test(jd) ? 'junior' : 'mid';
+    var resumeLevel = SENIOR_RE.test(expText) ? 'senior' : JUNIOR_RE.test(expText) ? 'junior' : 'mid';
 
     // Domain.
     function detectDomain(t) {
@@ -1101,7 +1251,20 @@
 
   // Best-effort candidate name from the first meaningful line of a resume.
   function guessResumeName(text) {
-    var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).slice(0, 6);
+    var raw = String(text || '');
+    // Prefer a named-entity (person) if compromise is loaded.
+    if (global.nlp) {
+      try {
+        var head = raw.split(/\r?\n/).filter(Boolean).slice(0, 6).join('. ');
+        var docs = global.nlp(head);
+        var people = docs.people ? docs.people().out('array') : [];
+        for (var p = 0; p < people.length; p++) {
+          var nm = String(people[p] || '').replace(/\s+/g, ' ').trim();
+          if (nm.length >= 3 && nm.length <= 42 && !/@|\d/.test(nm)) return nm;
+        }
+      } catch (e) { /* fall through to the heuristic */ }
+    }
+    var lines = raw.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).slice(0, 6);
     for (var i = 0; i < lines.length; i++) {
       var l = lines[i].replace(/[|,]+$/, '').trim();
       if (l.length < 3 || l.length > 42) continue;
@@ -1306,7 +1469,7 @@
   };
 
   if (typeof document === 'undefined') {
-    global.__ATS__ = { analyze: analyze, extractJdKeywords: extractJdKeywords, normalize: normalize, detectSections: detectSections, words: words, stem: stem, hasPhrase: hasPhrase, synonymsOf: synonymsOf, textSimilarity: textSimilarity, cleanExtractedText: cleanExtractedText, columnSplitX: columnSplitX, itemsToText: itemsToText };
+    global.__ATS__ = { analyze: analyze, extractJdKeywords: extractJdKeywords, normalize: normalize, detectSections: detectSections, words: words, stem: stem, hasPhrase: hasPhrase, synonymsOf: synonymsOf, textSimilarity: textSimilarity, cleanExtractedText: cleanExtractedText, columnSplitX: columnSplitX, itemsToText: itemsToText, parseMonthYear: parseMonthYear, unionYears: unionYears, CERTIFICATIONS: CERTIFICATIONS, ALL_SKILLS: ALL_SKILLS };
     if (typeof module !== 'undefined' && module.exports) module.exports = global.__ATS__;
     return;
   }
@@ -1412,6 +1575,33 @@
     refreshGate();
   });
 
+  // Optional AI adapter hook: if the page defines window.ATS_AI with an
+  // embed(text) -> number[] Promise (e.g. transformers.js MiniLM) it upgrades
+  // the JD-relevance metric; if not, the offline TF-IDF value stands.
+  function maybeUpgradeSimilarity(rep, jdText, resumeText) {
+    var ai = global.ATS_AI;
+    if (!ai || typeof ai.embed !== 'function') return;
+    Promise.resolve().then(function () {
+      return Promise.all([ai.embed(jdText), ai.embed(resumeText)]);
+    }).then(function (vecs) {
+      var a = vecs && vecs[0], b = vecs && vecs[1];
+      if (!a || !b || !a.length || !b.length) return;
+      var dot = 0, na = 0, nb = 0;
+      for (var i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+      if (!na || !nb) return;
+      var sim = Math.max(0, Math.min(1, dot / (Math.sqrt(na) * Math.sqrt(nb))));
+      rep.stats.similarity = Math.round(sim * 100);
+      rep.keywords.similarity = sim;
+      var nodes = elReport.querySelectorAll('.kpi div');
+      for (var n = 0; n < nodes.length; n++) {
+        if (/JD relevance/i.test(nodes[n].textContent)) {
+          var bEl = nodes[n].querySelector('b');
+          if (bEl) bEl.textContent = rep.stats.similarity + '%';
+        }
+      }
+    }).catch(function () { /* keep the offline TF-IDF value */ });
+  }
+
   elAnalyze.addEventListener('click', function () {
     var jdText = elJd.value;
     var resumeText = state.extraction ? state.extraction.text : elResumeText.value;
@@ -1426,6 +1616,7 @@
     elReport.hidden = false;
     elReport.innerHTML = renderReport(rep);
     wireReport(rep);
+    maybeUpgradeSimilarity(rep, jdText, resumeText);
 
     // animate ring + bars
     requestAnimationFrame(function () {

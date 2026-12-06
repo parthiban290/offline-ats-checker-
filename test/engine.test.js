@@ -82,5 +82,25 @@ const synRep = ATS.analyze(
 );
 ok(synRep.keywords.matched.some(k => /Customer Service/i.test(k.term)), 'synonym match: client support -> Customer Service');
 
+console.log('\n== deep matching / taxonomy / dates ==');
+ok(ATS.stem('management') === ATS.stem('managing') && ATS.stem('managing') === ATS.stem('managed'), 'stem unifies management/managing/managed', [ATS.stem('management'), ATS.stem('managing'), ATS.stem('managed')]);
+ok(ATS.synonymsOf('sr').indexOf('senior') !== -1, 'abbreviation: sr -> senior');
+ok(ATS.synonymsOf('cpa').indexOf('certified public accountant') !== -1, 'abbreviation: cpa -> certified public accountant');
+ok(ATS.textSimilarity('js react', 'javascript react') > 0.8, 'synonym-aware similarity: JS ~= JavaScript');
+ok(Math.abs(ATS.parseMonthYear('Jun 2021') - (2021 + 5 / 12)) < 0.01, 'parseMonthYear handles Month YYYY');
+ok(Math.abs(ATS.unionYears([[2019, 2021], [2020, 2022]]) - 3) < 0.01, 'unionYears merges overlapping roles', ATS.unionYears([[2019, 2021], [2020, 2022]]));
+
+const certJd = ATS.extractJdKeywords('We require a CPA or CMA, and PMP certification is a plus.');
+const certTerms = certJd.map(k => k.term);
+ok(certTerms.indexOf('CPA') !== -1, 'CPA certification extracted from JD', certTerms);
+ok(certTerms.indexOf('PMP') !== -1, 'PMP certification extracted from JD', certTerms);
+
+const dataRep = ATS.analyze('Data scientist with python, machine learning, sql and tableau. 1+ years.', 'Summary\nData analyst with python, sql and tableau.\nWork Experience\nJan 2020 - Jan 2022\nBuilt dashboards and models.', { kind: 'docx', tables: 0, images: 0 });
+ok(dataRep.experience.jdDomains.indexOf('Data / Analytics') !== -1, 'role detection: Data / Analytics', dataRep.experience.jdDomains);
+
+const yrsRep = ATS.analyze('Requires 3.5 years of experience.', 'Work Experience\nJan 2019 - Dec 2023\n- Built things. 10% growth. 20 users. 3x speed.', { kind: 'txt' });
+ok(yrsRep.experience.foundYears >= 3.5, 'date-range years parsed robustly', yrsRep.experience.foundYears);
+ok(yrsRep.experience.yearsOk, 'years requirement satisfied by dated roles');
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
