@@ -191,5 +191,56 @@
 <script src="samples.js"></script>
 <script src="app.js"></script>
 <script src="bulk.js"></script>
+<script>
+/* OCR adapter (Tesseract.js) — activated lazily.
+   Tesseract is downloaded on demand, only when a PDF has no text layer (scanned).
+   The resume image never leaves the browser: OCR runs in a local worker. */
+(function () {
+  var loading = null;
+  function loadTesseract() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (!loading) {
+      loading = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+        s.onload = function () { window.Tesseract ? resolve(window.Tesseract) : reject(new Error('Tesseract load failed')); };
+        s.onerror = function () { reject(new Error('Tesseract script error')); };
+        document.head.appendChild(s);
+      });
+    }
+    return loading;
+  }
+  window.ATS_AI = window.ATS_AI || {};
+  window.ATS_AI.ocrPdf = function (pdf, opts) {
+    opts = opts || {};
+    return loadTesseract().then(function (Tesseract) {
+      return Tesseract.createWorker('eng').then(function (worker) {
+        var total = opts.numPages || pdf.numPages;
+        var parts = [];
+        var chain = Promise.resolve();
+        for (var p = 1; p <= total; p++) {
+          (function (pageNum) {
+            chain = chain.then(function () {
+              return pdf.getPage(pageNum).then(function (page) {
+                var viewport = page.getViewport({ scale: 2 });
+                var canvas = document.createElement('canvas');
+                canvas.width = Math.floor(viewport.width);
+                canvas.height = Math.floor(viewport.height);
+                var ctx = canvas.getContext('2d');
+                return page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function () {
+                  return worker.recognize(canvas).then(function (res) {
+                    parts.push((res && res.data && res.data.text) || '');
+                  });
+                });
+              });
+            });
+          })(p);
+        }
+        return chain.then(function () { return worker.terminate(); }).then(function () { return parts.join('\n\n'); });
+      });
+    });
+  };
+})();
+</script>
 </body>
 </html>

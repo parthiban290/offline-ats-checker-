@@ -30,30 +30,35 @@ TF‑IDF value stands.
 
 ## 2. OCR for scanned PDFs (Tesseract.js)
 
-If a PDF has no text layer (it looks scanned), `extractPdf` checks for
-`ATS_AI.ocrPdf(pdf, { numPages })`. Supply one that renders each page to a canvas
-via PDF.js and runs Tesseract on it. Tesseract.js runs in a worker, fully local.
+**Active by default (lazy).** `index.html` already ships a small loader that defines
+`window.ATS_AI.ocrPdf`. Tesseract.js is **not** downloaded until a PDF with no text
+layer (a scanned document) is uploaded — so normal use stays fast. OCR runs in a
+local worker; the page image never leaves the browser.
 
-```html
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script>
-  window.ATS_AI = window.ATS_AI || {};
-  window.ATS_AI.ocrPdf = async (pdf, opts) => {
-    const worker = await Tesseract.createWorker('eng');
-    const parts = [];
-    for (let p = 1; p <= (opts.numPages || pdf.numPages); p++) {
-      const page = await pdf.getPage(p);
-      const viewport = page.getViewport({ scale: 2 });
-      const canvas = document.createElement('canvas');
-      canvas.width = viewport.width; canvas.height = viewport.height;
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-      const { data } = await worker.recognize(canvas);
-      parts.push(data.text);
-    }
-    await worker.terminate();
-    return parts.join('\n\n');
-  };
-</script>
+`app.js`'s `extractPdf` checks for `ATS_AI.ocrPdf(pdf, { numPages })` only when the
+text layer is empty, renders each page to a canvas via PDF.js, and runs Tesseract on
+it. If the adapter returns more text than the empty layer, that text is used and the
+report notes "Recovered via OCR adapter". If Tesseract can't load (offline/CDN
+blocked), it silently falls back to the PDF's own text layer.
+
+For reference, the adapter's core is:
+
+```js
+window.ATS_AI.ocrPdf = async (pdf, opts) => {
+  const worker = await Tesseract.createWorker('eng');
+  const parts = [];
+  for (let p = 1; p <= (opts.numPages || pdf.numPages); p++) {
+    const page = await pdf.getPage(p);
+    const viewport = page.getViewport({ scale: 2 });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width; canvas.height = viewport.height;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    const { data } = await worker.recognize(canvas);
+    parts.push(data.text);
+  }
+  await worker.terminate();
+  return parts.join('\n\n');
+};
 ```
 
 If the adapter returns more text than the empty text layer, the result is used and
