@@ -85,7 +85,7 @@
     ['Google Analytics', 'marketing', 'ga4'], ['Google Ads', 'marketing', 'adwords'], ['Meta Ads', 'marketing', 'facebook ads'],
     ['Content Marketing', 'marketing'], ['Copywriting', 'marketing'], ['Email Marketing', 'marketing', 'mailchimp'],
     ['Social Media', 'marketing'], ['CRM', 'sales'], ['Lead Generation', 'sales'], ['Customer Service', 'sales', 'customer support'],
-    ['Customer Success', 'sales'], ['Sales', 'sales', 'selling'], ['Negotiation', 'sales'], ['Cold Calling', 'sales'],
+    ['Customer Success', 'sales'], ['Sales', 'sales'], ['Negotiation', 'sales'], ['Cold Calling', 'sales'],
     ['Recruitment', 'hr', 'talent acquisition', 'hiring'], ['Onboarding', 'hr'], ['HRIS', 'hr'],
     ['HR Policies', 'hr', 'human resources'], ['Performance Management', 'hr'], ['Operations', 'operations'],
     ['Logistics', 'operations'], ['Supply Chain', 'operations'], ['Procurement', 'operations', 'purchasing'],
@@ -733,16 +733,26 @@
     // Generic posting filler — never worth a keyword slot on its own
     var FILLER = new Set(('shared services knowledge process processes business support ability executive senior junior lead manager engineer analyst specialist consultant officer intern trainee position opportunity growth environment excellent strong good great various multiple new other similar related relevant preferred required desired responsibilities requirement requirements years experience working work team teams company companies etc also plus').split(' '));
 
-    // 4b. Acronyms / capitalised technologies not in the dictionary
+    // 4b. Acronyms / all-caps technologies not in the dictionary. Mixed-case
+    // brand names (e.g. "PayPal") are NOT acronyms, and the company name is
+    // never extracted as a keyword.
+    var companyNames = Object.create(null);
+    var compRe = /^(?:subsidiary|company|organisation|organization|employer)\s*[:—-]\s*([A-Za-z0-9&.\-' ]{2,40})$/im;
+    var compM = compRe.exec(jdText);
+    if (compM) companyNames[compM[1].trim().toLowerCase()] = 1;
     var acroRe = /\b([A-Z][A-Za-z0-9]{1,9}(?:[+#][+#]?)?)\b/g;
     var stopAcro = new Set(['The', 'This', 'That', 'Our', 'You', 'Your', 'We', 'And', 'For', 'With', 'All', 'Any', 'New', 'Job', 'Role', 'Team', 'Will', 'Must', 'Have', 'About', 'From', 'They', 'Their', 'Plus', 'Work', 'Years', 'Year', 'Day', 'Days', 'Per', 'Not', 'But', 'Are', 'Who', 'What', 'When', 'Where', 'How', 'Can', 'May', 'Its', 'It', 'In', 'On', 'At', 'As', 'Be', 'Is', 'To', 'Of', 'Or', 'If']);
+    var STOP_ACRO_UP = /^(OR|AND|NOT|THE|A|AN|TO|OF|IN|ON|AT|BY|FOR|WITH|IS|AS|ARE|BE|IF|ALL|ANY|YOU|YOUR|OUR|WE|IT|NO|SO|UP|PM|AM|US|UK|EU|USA)$/;
     var seenAcro = Object.create(null);
     var m;
     while ((m = acroRe.exec(jdText)) !== null) {
       var w = m[1];
-      if (w.length < 2 || stopAcro.has(w)) continue;
-      if (!/[A-Z]{2,}|[\d]/.test(w) && w[0] !== w[0].toUpperCase()) continue;
-      var isAcro = /^[A-Z0-9+#.\/]{2,10}$/.test(w) || /[A-Z].*[A-Z]/.test(w) || /[+#]/.test(w);
+      if (w.length < 2 || stopAcro.has(w) || STOP_ACRO_UP.test(w)) continue;
+      if (companyNames[w.toLowerCase()]) continue;
+      var allCaps = /^[A-Z0-9+#.\/&]{2,10}$/.test(w);
+      var pluralAcro = /^[A-Z][A-Z0-9]{1,}s$/.test(w); // APIs, SDKs, KPIs, URLs
+      var symbolAcro = /[+#]/.test(w);
+      var isAcro = allCaps || pluralAcro || symbolAcro;
       if (!isAcro) continue;
       if (seenAcro[w]) continue;
       seenAcro[w] = 1;
@@ -832,15 +842,21 @@
   /* Pull a plausible job title from the first non-boilerplate line of a JD. */
   function extractJobTitle(jdText) {
     var lines = String(jdText || '').split(/\r?\n/);
+    var ROLE = /\b(engineer|developer|manager|analyst|executive|specialist|consultant|accountant|designer|officer|lead|director|architect|administrator|recruiter|scientist|programmer|intern|associate|technician|supervisor|coordinator|strategist|marketer|writer|editor|auditor|controller|tester|qa|clerk|operator|representative)\b/i;
+    var BOILER = /^(about|the company|company|job summary|summary|job description|description|essential responsibilities|responsibilities|key responsibilities|minimum qualifications|preferred qualifications|additional responsibilities|qualifications|requirements|subsidiary|travel percent|our benefits|benefits|who we are|belonging|commitment|equal employment|eeo|compensation|salary|location|department|reports to)\b/i;
     for (var i = 0; i < lines.length; i++) {
-      var l = lines[i].trim().replace(/^[#*\-\s]+/, '').replace(/[|,]+$/, '').trim();
-      if (!l || l.length > 80 || l.length < 3) continue;
-      if (NOISE_HEADINGS.test(l)) continue;
-      if (/\b(we are|we're|you will|you'll|our team|looking for|responsibilities|requirements|years|experience)\b/i.test(l)) continue;
-      if (/@|https?:|www\./i.test(l)) continue;
-      var parts = l.split(/\s+/).length;
-      if (parts > 10) continue;
-      return l.replace(/\s*[-–—|·]\s*(remote|hybrid|[A-Z][a-z]+,\s*[A-Z]{2}).*$/i, '').trim();
+      var raw = lines[i].trim().replace(/^[#*\-\s]+/, '').replace(/[|,]+$/, '').trim();
+      if (!raw || raw.length > 80 || raw.length < 3) continue;
+      if (BOILER.test(raw) || NOISE_HEADINGS.test(raw)) continue;
+      if (/\b(we are|we're|you will|you'll|our team|looking for|responsibilities|requirements|years|experience)\b/i.test(raw)) continue;
+      if (/@|https?:|www\./i.test(raw)) continue;
+      if (raw.split(/\s+/).length > 10) continue;
+      var clean = raw.replace(/\s*[-–—|·]\s*(remote|hybrid|[A-Z][a-z]+,\s*[A-Z]{2}).*$/i, '').trim();
+      // Reject sentences (responsibility bullets), keep only title-like lines.
+      if (/[.!;:]$/.test(clean)) continue;
+      if (/^(collaborat|implement|follow|understand|review|build|develop|maintain|work|support|ensure|assist|coordinate|participat|may|will|we|you|our|the|this|that|these)\b/i.test(clean)) continue;
+      // Only accept a line that actually names a role — never guess from prose.
+      if (ROLE.test(clean)) return clean;
     }
     return '';
   }
@@ -887,10 +903,27 @@
     var resume = String(resumeText || '');
     var expText = sectionText(resume, sections, 'experience') || resume;
 
-    // Required years: "3+ years", "3-5 years", "minimum 2 years", "3.5 yrs"
-    var yrMatch = /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:-|–|to)?\s*(\d{1,2}(?:\.\d)?)?\s*(?:years?|yrs?)(?:\s*(?:of\s*)?(?:relevant\s*)?(?:experience|work))?/i.exec(jd);
-    var requiredMin = yrMatch ? parseFloat(yrMatch[1]) : 0;
-    var requiredMax = (yrMatch && yrMatch[2]) ? parseFloat(yrMatch[2]) : requiredMin;
+    // Required years: "3+ years", "3-5 years", "minimum 2 years", "3.5 yrs".
+    // Prefer a match tied to "experience"; a bare "N+ years" is accepted too.
+    // Number words like "more than 25 years" (company age) are rejected.
+    var requiredMin = 0, requiredMax = 0;
+    var reqPatterns = [
+      /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:-|–|to)?\s*(\d{1,2}(?:\.\d)?)?\s*(?:years?|yrs?)\s*(?:of\s*)?(?:relevant\s*|professional\s*|total\s*|work\s*)?(?:experience|exp)\b/i,
+      /(?:minimum|at least|min\.?)\s*(?:of\s*)?(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)/i,
+      /(\d{1,2}(?:\.\d)?)\s*\+\s*(?:years?|yrs?)/i
+    ];
+    for (var yp = 0; yp < reqPatterns.length; yp++) {
+      var ym2 = reqPatterns[yp].exec(jd);
+      if (!ym2) continue;
+      var before = jd.slice(Math.max(0, ym2.index - 18), ym2.index).toLowerCase();
+      if (/more than|over |nearly|almost|less than|up to/.test(before) && parseFloat(ym2[1]) > 10) continue;
+      var rv1 = parseFloat(ym2[1]);
+      if (!(rv1 >= 0) || rv1 > 40) continue;
+      var rv2 = (ym2[2] != null) ? parseFloat(ym2[2]) : rv1;
+      if (!(rv2 >= rv1) || rv2 > 40) rv2 = rv1;
+      requiredMin = rv1; requiredMax = rv2;
+      break;
+    }
 
     // Resume years: explicit statement, plus the union of dated roles.
     var explicitM = /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)(?:\s*(?:of\s*)?(?:professional\s*|relevant\s*|total\s*)?(?:work\s*)?experience)?/i.exec(resume);
@@ -911,6 +944,9 @@
     var SENIOR_RE = /\b(senior|sr\.?|snr|lead|manager|mgr|director|head|principal|architect|staff|vp|vice president|chief|ceo|cfo|cto|coo)\b/i;
     var JUNIOR_RE = /\b(junior|jr\.?|jnr|fresher|graduate|entry.?level|intern|trainee|assistant|asst|associate)\b/i;
     var jdLevel = SENIOR_RE.test(jd) ? 'senior' : JUNIOR_RE.test(jd) ? 'junior' : 'mid';
+    // A role asking for <=2 years is entry/junior even if words like "lead"
+    // (e.g. "project lead") appear in the body. Explicit "senior" wins.
+    if (!/\bsenior\b|\bsr\.?\b/i.test(jd) && requiredMin > 0 && requiredMin <= 2 && jdLevel === 'senior') jdLevel = 'junior';
     var resumeLevel = SENIOR_RE.test(expText) ? 'senior' : JUNIOR_RE.test(expText) ? 'junior' : 'mid';
 
     // Domain.

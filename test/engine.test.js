@@ -102,5 +102,17 @@ const yrsRep = ATS.analyze('Requires 3.5 years of experience.', 'Work Experience
 ok(yrsRep.experience.foundYears >= 3.5, 'date-range years parsed robustly', yrsRep.experience.foundYears);
 ok(yrsRep.experience.yearsOk, 'years requirement satisfied by dated roles');
 
+console.log('\n== real-world JD robustness ==');
+var paypalJd = 'About the job\nThe Company\nPayPal has been revolutionizing commerce globally for more than 25 years.\nJob Summary:\nWe own the React front ends for Backoffice and Storefront.\nEssential Responsibilities:\nCollaborates with peers, manager, and project lead to review solutions.\nMinimum Qualifications:\n1+ years relevant experience and a Bachelor\'s degree OR Any equivalent combination of education and experience.\nSubsidiary: PayPal\nTravel Percent: 0';
+var reactResume = 'Summary\nFrontend engineer with 4 years building React apps and APIs.\nSkills\nJavaScript, TypeScript, React, Redux, Node.js, REST, GraphQL\nExperience\nFrontend Engineer - ShopStack (2022 - Present)\n- Built React front ends and backend-for-frontend services.\nSoftware Engineer - PayFlow (2020 - 2022)\n- Implemented REST APIs.';
+var pp = ATS.analyze(paypalJd, reactResume, { kind: 'text' });
+ok(pp.experience.requiredMin === 1, 'company age "25 years" ignored; picks "1+ years"', pp.experience.requiredMin);
+ok(pp.experience.title === '', 'boilerplate "The Company" not taken as job title', pp.experience.title);
+ok(pp.experience.jdLevel === 'junior', '1+ years => junior even with "project lead"', pp.experience.jdLevel);
+var ppKw = ATS.extractJdKeywords(paypalJd).map(function (k) { return k.term; });
+ok(ppKw.indexOf('PayPal') === -1, 'company name not extracted as keyword', ppKw);
+ok(ppKw.indexOf('OR') === -1, 'logical "OR" not extracted as keyword', ppKw);
+ok(ppKw.indexOf('React') !== -1, 'React still extracted from JD', ppKw);
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
