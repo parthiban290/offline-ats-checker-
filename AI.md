@@ -7,9 +7,15 @@ the built-in offline logic is used instead.
 
 ## 1. Semantic similarity (transformers.js + MiniLM)
 
-Upgrades the **JD relevance** metric from synonym-normalised TF‑IDF to true sentence
-embeddings. Runs entirely in-browser (WASM/WebGPU); the model is downloaded once by
-the browser and cached — the resume text is never sent anywhere.
+**Active by default (lazy).** `index.html` ships an adapter that defines
+`window.ATS_AI.embed`. It upgrades the **JD relevance** metric from
+synonym-normalised TF‑IDF to true sentence embeddings using
+`Xenova/all-MiniLM-L6-v2`. Runs entirely in-browser (WASM); the model weights
+download **once** from the public Hugging Face hub on first analysis, then cache.
+The resume/JD text never leaves the page. If loading fails (offline/CDN blocked),
+the built-in offline TF‑IDF value stands.
+
+For reference, the adapter is:
 
 ```html
 <!-- after the vendor scripts, before app.js -->

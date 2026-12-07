@@ -242,5 +242,33 @@
   };
 })();
 </script>
+<script>
+/* Semantic match adapter (transformers.js + all-MiniLM-L6-v2) — lazy.
+   Runs fully in-browser (WASM): the JD and resume text never leave the page.
+   The model weights download once from the public Hugging Face hub on first
+   analysis, then cache. If loading fails (offline/CDN blocked) the app keeps
+   the built-in offline TF-IDF JD-relevance value. */
+(function () {
+  window.ATS_AI = window.ATS_AI || {};
+  if (window.ATS_AI.embed) return;
+  var pipePromise = null;
+  function getPipe() {
+    if (!pipePromise) {
+      pipePromise = import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2').then(function (m) {
+        try { m.env.allowLocalModels = false; } catch (e) {}
+        return m.pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+      });
+    }
+    return pipePromise;
+  }
+  window.ATS_AI.embed = function (text) {
+    return getPipe().then(function (pipe) {
+      return pipe(String(text || ''), { pooling: 'mean', normalize: true });
+    }).then(function (out) {
+      return Array.prototype.slice.call(out.data);
+    });
+  };
+})();
+</script>
 </body>
 </html>
