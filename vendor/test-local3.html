@@ -1,0 +1,26 @@
+<!DOCTYPE html><html><body><pre id="out"></pre>
+<script type="module">
+import { pipeline, env } from './transformers.min.js';
+(function(){
+  const out=document.getElementById('out');
+  function log(t){out.textContent += t + "\n"; console.log(t);}
+  log('pipeline: ' + typeof pipeline);
+  log('env: ' + typeof env);
+  log('env.allowRemoteModels: ' + env.allowRemoteModels);
+  log('env.localModelPath: ' + env.localModelPath);
+  log('env.backends.onnx.wasm.wasmPaths: ' + env.backends.onnx.wasm.wasmPaths);
+  env.allowRemoteModels = false;
+  env.backends.onnx.wasm.wasmPaths = './vendor/';
+  env.localModelPath = './vendor/models';
+  log('after set: wasmPaths=' + env.backends.onnx.wasm.wasmPaths + ' localModelPath=' + env.localModelPath + ' allowRemote=' + env.allowRemoteModels);
+  // Try constructing pipeline (triggers wasm + model fetch)
+  pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2').then(function(pipe){
+    log('PIPELINE OK');
+    return pipe('hello world', { pooling: 'mean', normalize: true });
+  }).then(function(out){
+    log('EMBED OK dim=' + out.data.length + ' first=' + out.data[0].toFixed(4));
+  }).catch(function(e){
+    log('ERR: ' + e);
+  });
+})();
+</script></body></html>

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><body><pre id="out"></pre><script src="transformers.min.js"></script>
+<script>
+(function(){
+  const out=document.getElementById('out');
+  function log(t){out.textContent += t + "\n"; console.log(t);}
+  // Check globals
+  log('window.transformers: ' + (typeof window.transformers));
+  log('window.pipeline: ' + (typeof window.pipeline));
+  log('window.env: ' + (typeof window.env));
+  // Try the webpack exports via the module pattern - check common globals
+  const globals = ['transformers','pipeline','env','onnx','__webpack_require__'];
+  for(const g of globals){ log('window.'+g+': ' + typeof window[g]); }
+  if(typeof window.transformers !== 'undefined'){
+    const T = window.transformers;
+    log('transformers keys: ' + Object.keys(T).join(', '));
+  }
+})();
+</script></body></html>
