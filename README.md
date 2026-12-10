@@ -5,9 +5,24 @@ Screen resumes against a job description without uploading anything. No accounts
 ## What it does
 
 - **Single check:** paste a job description + one resume (PDF/DOCX/TXT) → score out of 100 with grade, missing/matched keywords, section & format warnings, and exactly what an ATS extracts.
-- **Bulk screen:** drop a ZIP of many resumes → each is scored and sorted into **Selected** (above cut-off) / **Rejected** lanes. Move cards manually or drag them between lanes. Adjust the cut-off slider; non-manual candidates re-sort live.
+- **Deep semantic analysis:** tick the box to run MiniLM embeddings locally — KeyBERT-style keyphrases plus sentence-by-sentence requirement matching catches paraphrases a keyword check misses. Optional and slower; works over `localhost`/hosted URLs (not `file://`).
+- **Bulk screen:** drop a ZIP of many resumes → each is scored and sorted into **Selected** (above cut-off) / **Rejected** lanes. Move cards manually or drag them between lanes. Adjust the cut-off slider; non-manual candidates re-sort live. A quick semantic pass refines scores automatically, and a **Deep AI pass** button runs the full analysis on demand.
 - **Outcome emails:** generate one ready-to-send `.eml` per candidate (`selected/` / `rejected/`) plus a `queue.csv` — zero setup. Or connect your office SMTP and send them all from inside the app.
 - **Export:** shortlist CSV.
+
+## How scoring works
+
+The total is 100 points across five sub-scores:
+
+| Sub-score | Weight | What it measures |
+|-----------|-------:|------------------|
+| Keyword & skills match | 30 | Dictionary + O*NET software terms, certifications, acronyms and posting phrases found in the resume (required terms weigh more than "nice to have") |
+| Requirement match | 20 | Sentence-level meaning: requirement lines from the posting vs resume bullets. Lexical word overlap by default; MiniLM cosine similarity in the deep pass |
+| Experience match | 25 | Years vs the posting's minimum, seniority, domain and job-title alignment |
+| Sections & contact | 15 | Standard headings plus email, phone, LinkedIn, location, metrics and action verbs |
+| Format safety | 10 | Parser hazards: scanned PDFs, columns, tables, exotic bullets, keyword stuffing |
+
+Scores stay deterministic and offline; the semantic pass only runs when requested (or in bulk) and degrades gracefully when the model cannot load.
 
 ---
 
@@ -61,7 +76,7 @@ Double-click **`Open ATS Checker.bat`** — it opens the checker in your browser
 
 Or run separately:
 - `start-email-server.bat` — starts the local mail server (`http://127.0.0.1:8787`)
-- `index.html` — open in your browser directly
+- `index.html` — open in your browser directly (offline scoring only; deep semantic analysis needs the local server or hosted URL)
 
 ---
 
@@ -175,6 +190,7 @@ Edit `index.html` title/header, then in the app click **Edit email templates** t
 
 - ✅ Single resume check (PDF/DOCX/TXT)
 - ✅ Bulk ZIP screening
+- ✅ Deep semantic analysis over `http://127.0.0.1:8787` or a hosted URL (uses the vendored MiniLM model; `file://` falls back to offline scoring)
 - ✅ `.eml` email draft export (open in Outlook/Mail/Gmail drafts)
 - ✅ CSV export
 - ❌ Real email sending via SMTP (needs `.env` + `start-email-server.bat`)
@@ -195,7 +211,17 @@ Everything runs in this browser tab. The only network activity is the optional l
 
 ## Tech
 
-PDF.js + Mammoth.js + fflate, all vendored locally under `vendor/`.
+PDF.js + Mammoth.js + fflate + compromise, all vendored locally under `vendor/`. The optional semantic pass uses transformers.js with a vendored `Xenova/all-MiniLM-L6-v2` ONNX model (`vendor/models/`); inference is in-browser WASM and no text or model traffic leaves the machine. The skill taxonomy at `data/onet-skills.js` is generated from the O*NET 31.0 Software Skills list (see attribution below).
+
+---
+
+## Data attribution
+
+`data/onet-skills.js` is derived from the **O*NET 31.0 Database — Software Skills** (U.S. Department of Labor, Employment and Training Administration), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). O*NET® is a trademark of the U.S. Department of Labor. The list is filtered to software/skill names and embedded for offline matching; regenerate it with:
+
+```bash
+node tools/build-onet-skills.mjs "path/to/db_31_0_text/Software Skills.txt"
+```
 
 ---
 
@@ -205,12 +231,14 @@ PDF.js + Mammoth.js + fflate, all vendored locally under `vendor/`.
 |------|---------|
 | `index.html` | Single-page UI |
 | `app.css` | Styling |
-| `app.js` | Scoring engine + single-check UI |
-| `bulk.js` | Bulk ZIP screening, lanes, manual override, emails |
-| `server.js` | Local mail bridge (`127.0.0.1:8787`) |
+| `app.js` | Scoring engine + single-check UI + semantic pass |
+| `bulk.js` | Bulk ZIP screening, lanes, manual override, emails, quick/deep semantic passes |
+| `server.js` | Local mail bridge + static server (`127.0.0.1:8787`) |
 | `start-email-server.bat` | Starts mail server + installs nodemailer once |
-| `Open ATS Checker.bat` | Opens app in browser |
+| `Open ATS Checker.bat` | Starts the local server and opens `http://127.0.0.1:8787/` |
+| `data/onet-skills.js` | Generated O*NET 31.0 software/skill taxonomy |
+| `tools/build-onet-skills.mjs` | Regenerates the taxonomy from the O*NET text file |
 | `.env.example` | SMTP config template (copy to `.env`) |
 | `package.json` | Node dependencies (nodemailer) |
-| `vendor/` | PDF.js, Mammoth.js, fflate (locally vendored) |
-| `test/` | 27/27 engine tests + sample resumes/ZIP |
+| `vendor/` | PDF.js, Mammoth.js, fflate, compromise, transformers.js + MiniLM model |
+| `test/` | 66 engine checks + sample resumes/ZIP (`node test/engine.test.js`) |
