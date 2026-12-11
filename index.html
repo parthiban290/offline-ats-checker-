@@ -67,6 +67,10 @@
     </details>
 
     <button class="primary" id="btnAnalyze" type="button" disabled>Analyze resume</button>
+    <label class="note" style="display:flex;gap:8px;align-items:center;margin-top:10px">
+      <input type="checkbox" id="deepAnalysis">
+      Deep semantic analysis (local MiniLM — slower, catches wording gaps a keyword check misses)
+    </label>
     <p class="muted tiny" id="hint">Add a job description and a resume to start.</p>
   </section>
 
@@ -125,6 +129,7 @@
       </div>
 
       <button class="primary" id="btnScreen" type="button" disabled>Screen all resumes</button>
+      <button class="ghost" id="btnDeepPass" type="button" hidden>Deep AI pass (semantic)</button>
       <p class="muted tiny" id="bulkHint">Add the job description and a ZIP of resumes.</p>
     </section>
 
@@ -188,6 +193,7 @@
 <script src="vendor/mammoth.browser.min.js"></script>
 <script src="vendor/fflate.js"></script>
 <script src="vendor/compromise.min.js"></script>
+<script src="data/onet-skills.js"></script>
 <script src="samples.js"></script>
 <script src="app.js"></script>
 <script src="bulk.js"></script>
@@ -248,28 +254,53 @@
    Model weights vendored at vendor/models/Xenova/all-MiniLM-L6-v2/*. Nothing
    is downloaded from the internet; inference runs entirely in-browser (WASM).
    The resume/JD text never leaves the page. */
-import { pipeline, env } from './transformers.min.js';
+import { pipeline, env } from './vendor/transformers.min.js';
 
 (function () {
   env.allowRemoteModels = false;
   env.backends.onnx.wasm.wasmPaths = './vendor/';
+  env.backends.onnx.wasm.numThreads = 1;
   env.localModelPath = './vendor/models';
 
   window.ATS_AI = window.ATS_AI || {};
   var pipePromise = null;
+  var cache = new Map();
   function getPipe() {
     if (!pipePromise) {
       pipePromise = pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
     }
     return pipePromise;
   }
-  window.ATS_AI.embed = function (text) {
-    return getPipe().then(function (pipe) {
-      return pipe(String(text || ''), { pooling: 'mean', normalize: true });
-    }).then(function (out) {
-      return Array.prototype.slice.call(out.data);
+  function remember(pipe, texts) {
+    if (cache.size > 4000) cache.clear();
+    return pipe(texts, { pooling: 'mean', normalize: true }).then(function (out) {
+      var dim = out.dims[out.dims.length - 1];
+      var flat = out.data;
+      for (var i = 0; i < texts.length; i++) {
+        var vec = Array.prototype.slice.call(flat, i * dim, (i + 1) * dim);
+        cache.set(texts[i], vec);
+      }
+      return texts.map(function (t) { return cache.get(t); });
     });
+  }
+  window.ATS_AI.embed = function (text) {
+    var key = String(text || '');
+    if (cache.has(key)) return Promise.resolve(cache.get(key));
+    return getPipe().then(function (pipe) { return remember(pipe, [key]); }).then(function (vecs) { return vecs[0]; });
   };
+  window.ATS_AI.embedBatch = function (texts) {
+    var keys = texts.map(function (t) { return String(t || ''); });
+    var missing = [];
+    var seen = Object.create(null);
+    for (var i = 0; i < keys.length; i++) {
+      if (cache.has(keys[i]) || seen[keys[i]]) continue;
+      seen[keys[i]] = 1;
+      missing.push(keys[i]);
+    }
+    var run = missing.length ? getPipe().then(function (pipe) { return remember(pipe, missing); }) : Promise.resolve();
+    return run.then(function () { return keys.map(function (t) { return cache.get(t); }); });
+  };
+  window.ATS_AI.ready = function () { return getPipe().then(function () { return true; }); };
 })();
 </script>
 </body>

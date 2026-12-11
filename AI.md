@@ -1,52 +1,69 @@
-# Optional AI adapters (fully client-side, privacy-preserving)
+# Semantic analysis (fully client-side, privacy-preserving)
 
-The checker is **offline by default** — nothing leaves the browser. The following
-optional adapters upgrade accuracy *only if you choose to load them*. Each one is a
-plain global object, `window.ATS_AI`, defined before `app.js` runs. If it is absent,
-the built-in offline logic is used instead.
+The checker is **offline by default** — nothing leaves the browser. An optional
+embedding pass upgrades accuracy when you ask for it. It is exposed as the global
+`window.ATS_AI`, defined before `app.js` runs. If it is absent (or the model cannot
+load), the synchronous offline engine is used instead and the report says so.
 
-## 1. Semantic similarity (transformers.js + MiniLM)
+## When the deep pass is available
 
-**Active by default (fully local).** `index.html` ships a module adapter that defines
-`window.ATS_AI.embed`. It upgrades the **JD relevance** metric from
-synonym-normalised TF‑IDF to true sentence embeddings using
-`Xenova/all-MiniLM-L6-v2`. Runs entirely in-browser (WASM); the model weights are
-**vendored in the repo** (`vendor/models/Xenova/all-MiniLM-L6-v2/`) and loaded
-from the same origin — **nothing is downloaded from the internet** and the
-resume/JD text never leaves the page. If loading fails, the built-in offline
-TF‑IDF value stands.
+The MiniLM model and ONNX runtime are vendored in the repo, but browsers block the
+model fetch on `file://`. Deep analysis therefore needs one of:
 
-For reference, the adapter is already bundled in `index.html`:
+- `http://127.0.0.1:8787` (run `Open ATS Checker.bat` or `node server.js`)
+- the deployed Vercel URL
+
+On `file://` the app still scores resumes normally with the offline engine.
+
+## What the deep pass adds
+
+`app.js` exposes `analyzeDeep(jdText, resumeText, meta, opts)` (also on
+`window.ATS_ENGINE`). It starts from the normal report and then:
+
+1. Extracts candidate keyphrases from the posting's requirement lines
+   (`keyphraseCandidates`) and ranks them KeyBERT-style with **MMR** over MiniLM
+   vectors (`mmrSelect`, diversity 0.5). The top phrases are added to the keyword
+   ledger, so wording the dictionary missed still counts.
+2. Embeds each requirement sentence and each resume bullet/sentence, and matches
+   them by cosine similarity: **≥ 0.56 = covered, ≥ 0.40 = partial**. The meaning
+   score becomes `16 × coverage + 4 × normalised document similarity`.
+3. Records the closest resume line as evidence for every requirement sentence
+   (`rep.meaning.units`), shown in the report.
+
+Bulk mode uses a cheap variant first: `applyDocSimilarity` embeds the JD once and
+each resume once to refine the wording-similarity half of the meaning score. The
+**Deep AI pass** button then runs the full per-resume analysis on demand.
+
+`analyze()` itself stays synchronous and fully offline, so command-line tests and
+`file://` use never depend on the model.
+
+## Adapter contract
+
+The bundled adapter in `index.html` defines:
 
 ```js
-import { pipeline, env } from './transformers.min.js';
-env.allowRemoteModels = false;
-env.backends.onnx.wasm.wasmPaths = './vendor/';
-env.localModelPath = './vendor/models';
-window.ATS_AI.embed = async (text) => {
-  const pipe = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-  const out = await pipe(text, { pooling: 'mean', normalize: true });
-  return Array.from(out.data);
-};
-```
+window.ATS_AI.embed(text) -> Promise<number[]>
+window.ATS_AI.embedBatch(texts) -> Promise<number[][]>
+window.ATS_AI.ready() -> Promise<boolean>
 ```
 
-`app.js` calls `ATS_AI.embed(jd)` and `ATS_AI.embed(resume)`, computes cosine
-similarity, and repaints the "JD relevance" KPI. With no adapter, the offline
-TF‑IDF value stands.
+Both methods cache results by text, so repeated phrases (and the JD in bulk mode)
+are embedded once. `env.allowRemoteModels = false`, `env.localModelPath =
+'./vendor/models'` and `env.backends.onnx.wasm.wasmPaths = './vendor/'` keep all
+model traffic on the same origin. The model is `Xenova/all-MiniLM-L6-v2`
+(quantized ONNX), and inference runs in-browser via WASM. No resume or job text is
+sent anywhere.
 
-## 2. OCR for scanned PDFs (Tesseract.js)
+Any other adapter that implements `embed`/`embedBatch` with the same contract can
+replace it — for example, a different local model or an in-house embedding service.
 
-**Active by default (lazy).** `index.html` already ships a small loader that defines
+## OCR for scanned PDFs (Tesseract.js)
+
+**Active by default (lazy).** `index.html` ships a loader that defines
 `window.ATS_AI.ocrPdf`. Tesseract.js is **not** downloaded until a PDF with no text
-layer (a scanned document) is uploaded — so normal use stays fast. OCR runs in a
-local worker; the page image never leaves the browser.
-
-`app.js`'s `extractPdf` checks for `ATS_AI.ocrPdf(pdf, { numPages })` only when the
-text layer is empty, renders each page to a canvas via PDF.js, and runs Tesseract on
-it. If the adapter returns more text than the empty layer, that text is used and the
-report notes "Recovered via OCR adapter". If Tesseract can't load (offline/CDN
-blocked), it silently falls back to the PDF's own text layer.
+layer is uploaded, so normal use stays fast. OCR runs in a local worker; the page
+image never leaves the browser. If Tesseract cannot load (offline/CDN blocked), the
+app falls back to the PDF's own text layer and flags the file as scanned.
 
 For reference, the adapter's core is:
 
@@ -68,14 +85,12 @@ window.ATS_AI.ocrPdf = async (pdf, opts) => {
 };
 ```
 
-If the adapter returns more text than the empty text layer, the result is used and
-the report notes "Recovered via OCR adapter".
-
 ## Notes
 
-- Both adapters are **opt-in**. The committed site ships without them, so the repo
-  stays light and the privacy promise ("nothing leaves the browser") holds.
+- The semantic pass is **opt-in** in single mode (checkbox) and background/optional
+  in bulk mode. The privacy promise ("nothing leaves the browser") holds in all
+  modes.
 - `compromise` (bundled at `vendor/compromise.min.js`) is a *local* NLP library used
-  for candidate-name extraction — it also never makes a network call.
-- Keeping model/worker URLs on a CDN is fine: the *model weights* are public and
-  contain no user data; only inference happens locally.
+  for candidate-name extraction — it never makes a network call either.
+- The O*NET software taxonomy at `data/onet-skills.js` is embedded at build time; it
+  is not fetched at runtime.

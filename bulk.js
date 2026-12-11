@@ -58,6 +58,7 @@
     zipFile: null,
     candidates: [],
     screened: false,
+    quickPass: null,
     smtp: { configured: false, checked: false, message: '' },
     sending: false
   };
@@ -283,6 +284,7 @@
         setTimeout(function () { $('#zipProgress').hidden = true; }, 900);
         render();
         updateMailState();
+        state.quickPass = quickSemanticPass(jd, state.candidates);
       });
     }).catch(function (err) {
       setProgress(0, '');
@@ -294,6 +296,124 @@
       $('#btnScreen').disabled = false;
     });
   }
+
+  /* ------------------------------------------------------------------
+     semantic upgrades (optional; only when the local MiniLM adapter exists)
+     ------------------------------------------------------------------ */
+
+  function aiReady() {
+    var ai = global.ATS_AI;
+    return !!(ai && (typeof ai.embed === 'function' || typeof ai.embedBatch === 'function'));
+  }
+
+  function usableCandidates() {
+    return state.candidates.filter(function (c) { return c.rep && !c.error && c.rep.text; });
+  }
+
+  function marketDeepPass() {
+    var btn = $('#btnDeepPass');
+    if (!btn) return;
+    btn.hidden = !(state.screened && aiReady() && usableCandidates().length > 0);
+  }
+
+  function embedAll(texts) {
+    var ai = global.ATS_AI;
+    if (typeof ai.embedBatch === 'function') return Promise.resolve(ai.embedBatch(texts));
+    return Promise.all(texts.map(function (t) { return ai.embed(t); }));
+  }
+
+  // Cheap pass: one JD vector + one vector per resume refines the wording
+  // similarity without re-reading any file.
+  function quickSemanticPass(jd, candidates) {
+    if (!aiReady() || typeof E.applyDocSimilarity !== 'function') return Promise.resolve(false);
+    var usable = candidates.filter(function (c) {
+      return c.rep && !c.error && c.rep.text && !(c.rep.deep && c.rep.deep.available);
+    });
+    if (!usable.length) return Promise.resolve(false);
+    $('#bulkHint').textContent = 'Refining scores with local semantic similarity (' + usable.length + ' resumes)…';
+    var jdP = embedAll([jd]).then(function (v) { return v[0]; });
+    return jdP.then(function (jdVec) {
+      var idx = 0;
+      var chunkSize = 8;
+      function chunk() {
+        if (idx >= usable.length) return Promise.resolve();
+        var start = idx;
+        var batch = usable.slice(start, start + chunkSize);
+        idx = start + batch.length;
+        return embedAll(batch.map(function (c) { return c.rep.text; })).then(function (vecs) {
+          for (var i = 0; i < batch.length; i++) {
+            if (!vecs[i]) continue;
+            if (batch[i].rep.deep && batch[i].rep.deep.available) continue;
+            E.applyDocSimilarity(batch[i].rep, jdVec, vecs[i]);
+            batch[i].score = batch[i].rep.total;
+            batch[i].grade = batch[i].rep.grade;
+          }
+          setProgress(0.05 + (idx / usable.length) * 0.9, 'Semantic match ' + idx + ' of ' + usable.length);
+          return chunk();
+        });
+      }
+      return chunk();
+    }).then(function () {
+      state.candidates.sort(function (a, b) { return b.score - a.score; });
+      applyThreshold(false);
+      render();
+      updateMailState();
+      $('#bulkHint').textContent = state.candidates.length + ' resume(s) screened — quick semantic similarity applied.';
+      setProgress(1, 'Done — ' + state.candidates.length + ' resume(s)');
+      setTimeout(function () { $('#zipProgress').hidden = true; }, 900);
+      return true;
+    }).catch(function () {
+      return false;
+    });
+  }
+
+  // Full pass: KeyBERT-style keyphrases + requirement-sentence matching per
+  // resume. Slower, so it runs only when the recruiter asks for it.
+  $('#btnDeepPass').addEventListener('click', function () {
+    if (!state.screened || !aiReady() || typeof E.analyzeDeep !== 'function') {
+      $('#bulkHint').textContent = 'Semantic model unavailable — open this page over http://localhost:8787 or online to enable it.';
+      return;
+    }
+    var btn = this;
+    btn.disabled = true;
+    $('#bulkHint').textContent = 'Waiting for the quick semantic pass to finish…';
+
+    // Let the background quick pass finish first, so a deep result is never
+    // overwritten by a late lexical-based score.
+    Promise.resolve(state.quickPass).catch(function () {}).then(function () {
+      var jd = $('#bulkJd').value;
+      var usable = usableCandidates();
+      if (!usable.length) { btn.disabled = false; marketDeepPass(); return; }
+      $('#zipProgress').hidden = false;
+      var i = 0;
+      function next() {
+        if (i >= usable.length) return Promise.resolve();
+        var c = usable[i];
+        setProgress(0.02 + (i / usable.length) * 0.96, 'Deep analysis ' + (i + 1) + ' of ' + usable.length + ' — ' + c.fileName);
+        return E.analyzeDeep(jd, c.rep.text, c.rep._meta || { kind: 'text' }, { lite: true })
+          .then(function (rep) {
+            c.rep = rep;
+            c.score = rep.total;
+            c.grade = rep.grade;
+          })
+          .catch(function () { /* keep the previous score */ })
+          .then(function () { i++; return next(); });
+      }
+      $('#bulkHint').textContent = 'Running deep semantic analysis locally — the first run loads the MiniLM model.';
+      next().then(function () {
+        state.candidates.sort(function (a, b) { return b.score - a.score; });
+        applyThreshold(false);
+        render();
+        updateMailState();
+        $('#bulkHint').textContent = 'Deep semantic analysis complete for ' + usable.length + ' resume(s).';
+        setProgress(1, 'Done — deep analysis');
+        setTimeout(function () { $('#zipProgress').hidden = true; }, 900);
+      }).then(function () {
+        btn.disabled = false;
+        marketDeepPass();
+      });
+    });
+  });
 
   /* ------------------------------------------------------------------
      decision + rendering
@@ -359,6 +479,7 @@
       $('#laneReject').innerHTML = '<div class="lane-empty">Screen some resumes to get started.</div>';
       $('#countSelect').textContent = '0';
       $('#countReject').textContent = '0';
+      marketDeepPass();
       return;
     }
     board.hidden = false;
@@ -383,6 +504,7 @@
       + '<div><b>' + rej.length + '</b><span>Rejected</span></div>'
       + '<div><b>' + avg + '</b><span>Avg score</span></div>'
       + '<div><b>' + noMail + '</b><span>No email</span></div>';
+    marketDeepPass();
   }
 
   /* ------------------------------------------------------------------

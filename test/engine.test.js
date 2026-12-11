@@ -114,5 +114,51 @@ ok(ppKw.indexOf('PayPal') === -1, 'company name not extracted as keyword', ppKw)
 ok(ppKw.indexOf('OR') === -1, 'logical "OR" not extracted as keyword', ppKw);
 ok(ppKw.indexOf('React') !== -1, 'React still extracted from JD', ppKw);
 
-console.log('\n' + pass + ' passed, ' + fail + ' failed');
-process.exit(fail ? 1 : 0);
+console.log('\n== meaning / requirement units / keyphrases ==');
+var kp = ATS.keyphraseCandidates('We need month-end close and shared services centre experience. Month-end close is essential.', 20).map(function (c) { return c.phrase; });
+ok(kp.some(function (p) { return /month-end close/.test(p); }), 'keyphrase: month-end close', kp.slice(0, 10));
+var reqUnits = ATS.extractRequirementUnits('Requirements:\n- Must have strong React experience.\n- Experience with Python APIs.\n- Benefits: health insurance.');
+ok(reqUnits.some(function (u) { return /React/i.test(u); }), 'requirement units keep the React line', reqUnits);
+ok(!reqUnits.some(function (u) { return /health insurance/i.test(u); }), 'requirement units skip benefits filler', reqUnits);
+var meaningJd = 'Requirements:\n- Must have strong React experience.\n- Experience with Python APIs.';
+var meaningResume = 'Summary\nStrong React experience building dashboards.\nWork Experience\nMaintained Python APIs.';
+var mean = ATS.buildMeaning(meaningJd, meaningResume);
+ok(mean.units.length >= 2, 'meaning units extracted', mean.units.length);
+ok(mean.reqCov > 0.5, 'lexical requirement coverage catches paraphrases', mean.reqCov);
+ok(mean.score > 0, 'meaning score > 0', mean.score);
+ok(Math.abs(ATS.cosineSim([1, 0], [1, 0]) - 1) < 1e-9, 'cosine identical vectors = 1');
+var picks = ATS.mmrSelect([[1, 0], [1, 0.01], [0, 1]], [1, 0], 2, 0.5);
+ok(picks.length === 2 && picks[0].index !== picks[1].index, 'MMR selects distinct phrases', picks);
+
+(async function () {
+  var noAi = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
+  ok(noAi.deep && noAi.deep.available === false, 'deep pass degrades gracefully without model');
+
+  function fakeVec(text) {
+    var v = new Array(64).fill(0);
+    String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').forEach(function (w) {
+      if (!w) return;
+      var h = 0;
+      for (var i = 0; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) % 64;
+      v[h] += 1;
+    });
+    return v;
+  }
+  globalThis.ATS_AI = { embedBatch: function (texts) { return Promise.resolve(texts.map(fakeVec)); } };
+  try {
+    var deep = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
+    ok(deep.deep.available === true, 'deep pass runs with an injected adapter');
+    ok(deep.meaning.source === 'embeddings', 'deep pass uses embedding source', deep.meaning.source);
+    ok(deep.meaning.reqCov > 0.5, 'semantic requirement coverage > 50%', deep.meaning.reqCov);
+    ok(deep.keywords.similarity > 0 && deep.keywords.similarity <= 1, 'deep pass records cosine similarity', deep.keywords.similarity);
+    var base = ATS.analyze(meaningJd, meaningResume, {});
+    ATS.applyDocSimilarity(base, fakeVec(meaningJd), fakeVec(meaningResume));
+    ok(base.meaning.source === 'embeddings-doc', 'applyDocSimilarity upgrades the meaning source', base.meaning.source);
+  } catch (e) {
+    ok(false, 'deep pass exception', String(e && e.stack || e));
+  } finally {
+    delete globalThis.ATS_AI;
+  }
+  console.log('\n' + pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+})();

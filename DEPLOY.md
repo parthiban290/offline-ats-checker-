@@ -55,6 +55,8 @@ Click **Deploy**. Wait 30–60 seconds. You'll get a URL like:
 https://offline-ats-checker-abc123.vercel.app
 ```
 
+**Deep semantic analysis works on Vercel automatically.** The MiniLM model and ONNX runtime are committed under `vendor/`, so no extra build step or environment variable is needed — the browser downloads them from your own deployment and runs inference locally. Nothing is sent to a third party.
+
 ---
 
 ## 4. Get a Brevo API key (free)
@@ -99,4 +101,6 @@ https://offline-ats-checker-abc123.vercel.app
 | Button grey after screening | No candidate has a valid email, OR email not configured — check status line |
 | Smart App Control on laptop | Use the Vercel URL instead of `.bat` — no local files needed |
 | ZIP upload error | Only use `.zip`; PDF/DOCX/TXT inside; skip `.doc`/scanned PDFs |
+| Deep analysis says "model not loaded" | You are on `file://` — open `http://127.0.0.1:8787/` or the Vercel URL |
+| Deep analysis feels slow on first run | The 23 MB MiniLM model is loading; later runs use the cached model and embeddings |
 | Candidates' replies | Go to BREVO_SENDER_EMAIL (From / Reply-To) |
