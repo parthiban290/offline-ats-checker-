@@ -1804,7 +1804,7 @@
     var km = matchKeywords(jdKeywords, resumeNorm, resumeTokens);
     var totalW = km.totalW, gotW = km.gotW;
     var matched = km.matched, missing = km.missing, requiredMissing = km.requiredMissing;
-    var coreMissing = requiredMissing.filter(function (k) { return k.kind !== 'general'; });
+    var coreMissing = requiredMissing.filter(function (k) { return k.kind !== 'general' && k.kind !== 'phrase'; });
     var keywordCoverage = km.coverage;
     var keywordScore = keywordCoverage * 30;
 
@@ -2233,13 +2233,13 @@
         var np = normalize(topPhrases[p]);
         if (!np || overlapsFound(np, existing)) continue;
         var inUnit = units.some(function (u) { return normalize(u.text).indexOf(np) !== -1; });
-        var kw = { term: topPhrases[p], aliases: [np], cat: 'phrase', req: inUnit ? 'required' : 'nice', weight: inUnit ? 1.2 : 0.8 };
+        var kw = { term: topPhrases[p], aliases: [np], cat: 'phrase', kind: 'phrase', req: inUnit ? 'required' : 'nice', weight: inUnit ? 1.2 : 0.8 };
         existing[np] = 1;
         augmented.push(kw);
         added.push(kw);
       }
       var km = matchKeywords(augmented, resumeNorm, resumeTokens);
-      var coreMissing = km.requiredMissing.filter(function (k) { return k.kind !== 'general'; });
+      var coreMissing = km.requiredMissing.filter(function (k) { return k.kind !== 'general' && k.kind !== 'phrase'; });
       rep.keywords.matched = km.matched;
       rep.keywords.missing = km.missing;
       rep.keywords.requiredMissing = km.requiredMissing;
