@@ -130,6 +130,93 @@ ok(Math.abs(ATS.cosineSim([1, 0], [1, 0]) - 1) < 1e-9, 'cosine identical vectors
 var picks = ATS.mmrSelect([[1, 0], [1, 0.01], [0, 1]], [1, 0], 2, 0.5);
 ok(picks.length === 2 && picks[0].index !== picks[1].index, 'MMR selects distinct phrases', picks);
 
+console.log('\n== regression: JD extraction quality ==');
+const qualityJd = [
+  'About the Company',
+  'TalentConnect is a digital platform connecting skilled professionals.',
+  '',
+  'Role: Python Full Stack Developer',
+  '',
+  'Requirements',
+  '- Build web apps with Python, Django or Flask, and React or Angular.',
+  '- Manage data in PostgreSQL.',
+  '- Implement JWT authentication and role-based access control.',
+  '- Demonstrate strong problem-solving abilities.',
+  '- Work with cross-functional teams.',
+  '- B.Tech in Computer Science or Information Technology.',
+  '',
+  'Perks',
+  '- Health insurance.'
+].join('\n');
+const qualityKws = ATS.extractJdKeywords(qualityJd);
+const qualityTerms = qualityKws.map(k => k.term);
+console.log('quality terms:', qualityTerms.join(', '));
+ok(ATS.normalize('Expert in Django. Skilled in React.js and Node.js.').indexOf('react.js') !== -1, 'normalize keeps internal dots');
+ok(ATS.normalize('Expert in Django. Skilled in React.js and Node.js.').indexOf('django.') === -1, 'normalize strips sentence-final periods');
+ok(qualityTerms.indexOf('TalentConnect') === -1, 'company boilerplate not a keyword');
+ok(qualityTerms.indexOf('Health insurance') === -1 && qualityTerms.indexOf('Health') === -1, 'perks not keywords');
+ok(qualityTerms.some(t => /computer science|information technology/i.test(t)) === false, 'education fields not keyphrases');
+ok(qualityTerms.indexOf('Python') !== -1 && qualityTerms.indexOf('PostgreSQL') !== -1, 'core skills extracted');
+ok(qualityTerms.indexOf('Security') !== -1, 'security extracted from JWT/authentication');
+ok(qualityKws.groups.some(g => g.terms.indexOf('Django') !== -1 && g.terms.indexOf('Flask') !== -1), 'Django/Flask OR group');
+ok(qualityKws.groups.some(g => g.terms.indexOf('React') !== -1 && g.terms.indexOf('Angular') !== -1), 'React/Angular OR group');
+const qualityUnits = ATS.extractRequirementUnits(qualityJd);
+ok(qualityUnits.every(u => !/TalentConnect|Health insurance/i.test(u)), 'boilerplate excluded from requirement units');
+ok(qualityUnits.some(u => /JWT authentication/.test(u)), 'security requirement unit kept');
+
+const dedupeJd = 'Requirements\n- Python, HTML, HTML5, CSS, CSS3, React, react.js, REST API, RESTful APIs.';
+const dedupeTerms = ATS.extractJdKeywords(dedupeJd).map(k => k.term);
+console.log('dedupe terms:', dedupeTerms.join(', '));
+ok(dedupeTerms.filter(t => /^html/i.test(t)).length === 1, 'HTML/HTML5 deduped to one term', dedupeTerms);
+ok(dedupeTerms.filter(t => /^css/i.test(t)).length === 1, 'CSS/CSS3 deduped to one term', dedupeTerms);
+ok(dedupeTerms.filter(t => /^react/i.test(t)).length === 1, 'React/react.js deduped to one term', dedupeTerms);
+ok(dedupeTerms.filter(t => /^rest/i.test(t)).length === 1, 'REST API variants deduped to one term', dedupeTerms);
+
+const groupJd = 'Requirements\n- Python.\n- Django or Flask or FastAPI.\n- React or Angular.';
+const groupMissing = ATS.analyze(groupJd, 'Python developer with Vue and SQL.', {}).keywords.missing.map(k => k.term);
+console.log('group missing:', groupMissing.join(', '));
+ok(groupMissing.some(t => /Django \/ Flask \/ FastAPI/.test(t)), 'missing OR group rendered once', groupMissing);
+ok(groupMissing.some(t => /React \/ Angular/.test(t)), 'missing React/Angular group rendered once', groupMissing);
+
+const qualityResume = [
+  'PRIYA TEST',
+  'priya@example.com | 9999999999',
+  '',
+  'Summary',
+  'Full Stack Python Developer with 4 years building Django and React applications.',
+  '',
+  'Skills',
+  'Python, Django, React, Angular, PostgreSQL, JWT authentication, Git',
+  '',
+  'Experience',
+  '- Built REST APIs with role-based access control and worked with cross-functional teams.',
+  '',
+  'Education',
+  'B.Tech in Computer Science'
+].join('\n');
+const qualityRep = ATS.analyze(qualityJd, qualityResume, {});
+console.log('quality score', qualityRep.total, 'title', qualityRep.experience.titleMatch, 'core missing', qualityRep.keywords.coreMissing.map(k => k.term).join(', ') || '(none)');
+ok(qualityRep.experience.titleMatch === true, 'title match accepts Full Stack Python Developer');
+ok(qualityRep.keywords.matched.some(k => k.term === 'Security'), 'security matched from JWT authentication');
+ok(qualityRep.keywords.coreMissing.every(k => k.kind !== 'general'), 'core gaps exclude general skills');
+ok(!qualityRep.suggestions.some(s => /missing core skill/i.test(s.title)), 'matched core skills do not produce core-gap suggestion');
+ok(!qualityRep.suggestions.some(s => /exact job title/i.test(s.title)), 'title suggestion suppressed when title matches');
+
+const softJd = 'Requirements\n- Python.\n- Strong communication skills.';
+const softRep = ATS.analyze(softJd, 'Python developer. Built APIs.', {});
+ok(softRep.keywords.coreMissing.length === 0, 'soft skill missing is not a core gap', softRep.keywords.coreMissing.map(k => k.term));
+ok(!softRep.suggestions.some(s => /missing core skill/i.test(s.title)), 'soft-only gaps are not called core skills');
+ok(softRep.suggestions.some(s => /soft-skill/i.test(s.title)), 'soft-only gaps get a soft-skill suggestion');
+
+const genericTitleJd = 'Role: Python Full Stack Developer\n\nRequirements\n- Python and SQL.';
+const genericTitleRep = ATS.analyze(genericTitleJd, 'Java backend developer with basic Python scripting and SQL.', {});
+ok(genericTitleRep.experience.titleMatch === false, 'generic developer/python overlap alone does not match a specialized title');
+
+const splitJd = 'Requirements\n• Build Python APIs.• Design React screens. • Write tests.';
+const splitUnits = ATS.extractRequirementUnits(splitJd);
+console.log('split units:', JSON.stringify(splitUnits));
+ok(splitUnits.length >= 2 && splitUnits.some(u => /Python APIs/i.test(u)) && splitUnits.some(u => /React screens/i.test(u)), 'merged export bullets split into separate units', splitUnits);
+
 (async function () {
   var noAi = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
   ok(noAi.deep && noAi.deep.available === false, 'deep pass degrades gracefully without model');
