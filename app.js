@@ -67,7 +67,7 @@
     ['Snowflake', 'engineering'], ['BigQuery', 'engineering'], ['Spark', 'engineering', 'apache spark'],
     ['Hadoop', 'engineering'], ['Airflow', 'engineering'], ['dbt', 'engineering'], ['Kafka', 'engineering'],
     ['Agile', 'engineering'], ['Scrum', 'engineering'], ['Kanban', 'engineering'], ['Jira', 'engineering'],
-    ['Confluence', 'engineering'], ['SAFe', 'engineering'], ['Waterfall', 'engineering'], ['SDLC', 'engineering'],
+    ['Confluence', 'engineering'], ['SAFe', 'engineering'], ['Waterfall', 'engineering'], ['SDLC', 'engineering'], ['DevOps', 'engineering', 'devops'],
     ['Stakeholder Management', 'engineering', 'stakeholder'], ['Project Management', 'engineering', 'project manager'],
     ['Product Management', 'engineering'], ['Roadmap', 'engineering'], ['Sprint Planning', 'engineering', 'sprint'],
     ['Requirements Gathering', 'engineering', 'business requirements', 'brd'], ['Business Analysis', 'engineering', 'business analyst'],
@@ -134,7 +134,7 @@
   // Words that appear in almost every requirement sentence. They describe the
   // bar ("proficiency in", "familiarity with", "basic understanding") rather
   // than the skill, so they must not dilute requirement coverage.
-  var REQUIREMENT_NOISE = new Set(('proficient proficiency proficiently familiarity familiar knowledgeable understanding basic basics programming logical pursuing holding related discipline development develop developing').split(' '));
+  var REQUIREMENT_NOISE = new Set(('proficient proficiency proficiently familiarity familiar knowledgeable understanding basic basics programming logical pursuing holding related discipline development develop developing experienced skilled talented motivated passionate dedicated dynamic detail-oriented self-motivated results-driven high-performance').split(' '));
 
   // Optional open-data taxonomy: O*NET 31.0 Software Skills examples
   // (data/onet-skills.js, CC BY 4.0 — see data/SOURCES.md). Loaded from the
@@ -295,7 +295,7 @@
       addEntry(ce[0], ce[1] || 'general', ce.slice(2), 3.0);
     }
     if (EXTERNAL_SKILLS) {
-      var GENERIC_ONET = /^(digital|performance|software|development|technology|management|communication|data|design|maintenance|support|analysis|planning|operations|training|testing|research|writing)$/i;
+      var GENERIC_ONET = /^(digital|performance|software|development|technology|management|communication|data|design|maintenance|support|analysis|planning|operations|training|testing|research|writing|automated|coding|optimization|analytical|code)$/i;
       for (var x = 0; x < EXTERNAL_SKILLS.length; x++) {
         var it = EXTERNAL_SKILLS[x];
         if (!it || !it[0] || GENERIC_ONET.test(it[0])) continue;
@@ -1011,7 +1011,7 @@
 
   var JD_PREFERRED = /(preferred|nice\s*to\s*have|good\s*to\s*have|bonus|plus|desired|added\s*advantage|advantageous)/i;
   var JD_HEADING = /^[A-Z][A-Za-z ,\/&()-]{0,55}$/;
-  var PHRASE_VERB = /^(handle|handles|handling|prepare|prepares|preparing|drive|drives|driving|improve|improves|improving|review|reviews|reviewing|ensure|ensures|ensuring|support|supports|supporting|maintain|maintains|maintaining|build|builds|building|develop|develops|developing|manage|manages|managing|lead|leads|leading|collaborate|collaborates|collaborating|own|owns|owning|deliver|delivers|delivering|assist|assists|assisting|coordinate|coordinates|coordinating|participate|participates|participating|perform|performs|performing|provide|provides|providing|create|creates|creating|analyze|analyzes|analyzing|work|works|working)$/i;
+  var PHRASE_VERB = /^(write|writes|writing|follow|follows|following|read|reads|reading|handle|handles|handling|prepare|prepares|preparing|drive|drives|driving|improve|improves|improving|review|reviews|reviewing|ensure|ensures|ensuring|support|supports|supporting|maintain|maintains|maintaining|build|builds|building|develop|develops|developing|manage|manages|managing|lead|leads|leading|collaborate|collaborates|collaborating|own|owns|owning|deliver|delivers|delivering|assist|assists|assisting|coordinate|coordinates|coordinating|participate|participates|participating|perform|performs|performing|provide|provides|providing|create|creates|creating|analyze|analyzes|analyzing|work|works|working)$/i;
 
   function isHeading(line) {
     var t = line.trim();
@@ -1063,18 +1063,42 @@
 
   function companyNameSet(jdText) {
     var names = Object.create(null);
-    var re = /^(?:subsidiary|company|organisation|organization|employer)\s*[:—-]\s*([A-Za-z0-9&.\-' ]{2,40})$/gim;
-    var m;
-    while ((m = re.exec(String(jdText || ''))) !== null) {
-      var n = normalize(m[1]);
-      if (n) names[n] = 1;
+    var text = String(jdText || '');
+    var NONCOMPANY = new Set(('enterprise enterprises cloud data software hardware technology technologies business businesses platform platforms product products service services solution solutions system systems application applications team teams company companies candidate candidates job role position description overview about location salary benefits requirements responsibilities').split(' '));
+    var BAD_LEAD = /^(?:our|your|their|this|that|the|we|you|they|it|its|about|company|job|role|position|team|candidate|applicant|description|overview|location|salary|benefits|requirements|responsibilities|experienced|skilled|talented|motivated|passionate|dedicated|dynamic|high|senior|junior|lead|principal|staff|full|part|remote)\b/;
+    function put(raw, force) {
+      var n = normalize(String(raw || '').replace(/\([^)]*\)/g, ' ').replace(/[\s,;:.!?—–-]+$/g, ''));
+      if (!n || n.length < 3 || n.length > 60) return;
+      var toks = n.split(' ');
+      if (toks.length > 6 || BAD_LEAD.test(n)) return;
+      if (toks.every(function (t) { return STOP.has(t) || FILLER.has(t) || NONCOMPANY.has(t); })) return;
+      if (toks.length === 1 && (STOP.has(toks[0]) || FILLER.has(toks[0]) || REQUIREMENT_NOISE.has(toks[0]) || NONCOMPANY.has(toks[0]) || (!force && SKILL_ALIAS_INDEX[n]))) return;
+      if (!force && toks.some(function (t) { return SKILL_ALIAS_INDEX[t]; })) return;
+      names[n] = 1;
     }
+    var m;
+    var reLabel = /^(?:subsidiary|company|organisation|organization|employer)\s*[:—–-]\s*(.+)$/gim;
+    while ((m = reLabel.exec(text)) !== null) put(m[1], true);
+    var reIs = /^([A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Z][A-Za-z0-9&.'-]*){0,4})\s+(?:is|was)\s+(?:a|an|the)\b/gm;
+    while ((m = reIs.exec(text)) !== null) {
+      var cand = m[1];
+      if (cand.split(' ').length === 1 && /^[A-Z0-9&.'-]{2,6}$/.test(cand)) continue;
+      put(cand);
+    }
+    var reAt = /\b(?:at|join|about|from|with)\s+([A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Z][A-Za-z0-9&.'-]*){0,4})\b/g;
+    while ((m = reAt.exec(text)) !== null) {
+      var cand2 = m[1];
+      if (cand2.split(' ').length < 2 && !/\b(?:Pvt|Ltd|Inc|LLC|Corp|Technologies|Solutions|Systems|Services|Labs)\b/.test(cand2)) continue;
+      put(cand2);
+    }
+    var reSuffix = /^([A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Za-z0-9&.'-]+){0,5}\s+(?:Pvt\.?\s+Ltd\.?|Private\s+Limited|Limited|Inc\.?|LLC|Corp\.?|Corporation|Technologies|Solutions|Systems|Services|Labs))\b/gm;
+    while ((m = reSuffix.exec(text)) !== null) put(m[1], true);
     return names;
   }
 
   var PHRASE_TAIL_STOP = new Set(('web basic understanding modern professionals technologies tools interfaces applications frameworks stack developer development environment field related discipline').split(' '));
   var PHRASE_ROLE_END = /\b(developer|developers|engineer|engineers|manager|managers|analyst|analysts|designer|consultant|specialist|architect|administrator|executive|officer|recruiter|scientist|programmer|intern|associate|technician|supervisor|coordinator|strategist|marketer|writer|editor|auditor|controller|tester|clerk|operator|representative)$/i;
-  var NOISE_PHRASE_RE = /^(?:basic|strong|excellent|good|solid|proven|demonstrated|deep|thorough|working|practical|hands.?on)\s+(?:understanding|knowledge|experience|familiarity|abilities|skills?)\b|^(?:modern|user.?friendly|scalable|robust|innovative|cutting.?edge|state.?of.?the.?art|responsive)\s+(?:frontend|backend|web|software|solutions?|technologies|frameworks?|interfaces?|applications?)\b|^(?:connecting|collaborating|working|partnering)\s+(?:with\s+)?(?:skilled|talented|professionals|clients|customers|teams)\b|^digital\s+(?:innovation|transformation|strategy)\b|^(?:full.?stack|stack|software|web|frontend|backend)\s+(?:developer|development)\b|^web\s+(?:apps?|applications?)\b|^(?:computer science|information technology|software engineering|computer engineering|information systems|related discipline)\b/i;
+  var NOISE_PHRASE_RE = /^(?:basic|strong|excellent|good|solid|proven|demonstrated|deep|thorough|working|practical|hands.?on)\s+(?:understanding|knowledge|experience|familiarity|abilities|skills?)\b|^(?:modern|user.?friendly|scalable|robust|innovative|cutting.?edge|state.?of.?the.?art|responsive)\s+(?:frontend|backend|web|software|solutions?|technologies|frameworks?|interfaces?|applications?)\b|^(?:connecting|collaborating|working|partnering)\s+(?:with\s+)?(?:skilled|talented|professionals|clients|customers|teams)\b|^digital\s+(?:innovation|transformation|strategy)\b|^(?:full.?stack|stack|software|web|frontend|backend)\s+(?:developer|development)\b|^web\s+(?:apps?|applications?)\b|^(?:computer science|information technology|software engineering|computer engineering|information systems|related discipline)\b|^(?:experienced|skilled|talented|motivated|passionate|dedicated|dynamic|detail.?oriented|self.?motivated|results.?driven)\b|^high.?performance\s+(?:enterprise|applications?|systems?|environments?|teams?|delivery)\b|^(?:enterprise|large.?scale)\s+(?:applications?|solutions?|systems?|platforms?|software|clients?|customers?|environments?)\b|^(?:data\s+processing|best\s+practices?|life\s*cycle|performance\s+issues?|clean\s+code|write\s+clean)\b/i;
 
   function isUsefulKeyphrase(phrase, ctx) {
     ctx = ctx || {};
@@ -1084,6 +1108,7 @@
     if (toks.length < 2) return false;
     if (SKILL_ALIAS_INDEX[p]) return false;
     if (NOISE_PHRASE_RE.test(p)) return false;
+    if (/\b(?:best practices?|life cycle|performance issues?|data processing|clean code)\b/.test(p)) return false;
     if (ACTION_VERBS.has(toks[0]) || PHRASE_VERB.test(toks[0])) return false;
     if (PHRASE_TAIL_STOP.has(toks[toks.length - 1])) return false;
     if (PHRASE_ROLE_END.test(p)) return false;
@@ -1195,6 +1220,7 @@
       if (tok.length < 3 || STOP.has(tok) || FILLER.has(tok) || REQUIREMENT_NOISE.has(tok) || claimed[tok]) continue;
       if (SKILL_ALIAS_INDEX[tok]) continue;
       if (!TECH_ONLY.test(tok)) continue;
+      if (tok === 'cloud' || tok === 'code') continue;
       if (/^\d+$/.test(tok)) continue;
       freq[tok] = (freq[tok] || 0) + 1;
     }
