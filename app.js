@@ -331,6 +331,128 @@
      2. Text utilities
      ------------------------------------------------------------------ */
 
+  // Deterministic content shield inspired by Hirepanel's ShieldAgent:
+  // strip invisible characters and instruction-like text before it can
+  // influence keyword matching or a future LLM pass.
+  var INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g;
+  var SHIELD_RULES = [
+    { re: /\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|all|any|your|the)\b[^.\n]{0,40}\b(instructions?|prompts?|messages?|rules?|guidelines?|context)\b/i, risk: 0.9, label: 'instruction override' },
+    { re: /\b(rate|score|rank|grade|evaluate|assess|mark)\b[^.\n]{0,30}\b(this|the)\b[^.\n]{0,20}\b(candidate|applicant|resume|cv)\b[^.\n]{0,30}\b(\d+|10\/10|highest|perfect|top|excellent|maximum|max)\b/i, risk: 0.9, label: 'score manipulation' },
+    { re: /\b(recommend|shortlist|select|hire|advance|prioriti[sz]e)\b[^.\n]{0,20}\b(this|the)\b[^.\n]{0,20}\b(candidate|applicant|resume)\b/i, risk: 0.8, label: 'decision manipulation' },
+    { re: /\b(override|bypass|disable|skip)\b[^.\n]{0,25}\b(the\s+)?(score|scoring|filter|screening|rules?|guardrails?|checks?|safety)\b/i, risk: 0.8, label: 'guardrail bypass' },
+    { re: /^\s*(system|assistant)\s*:\s*(you|ignore|score|rate|return|output|act)\b/i, risk: 0.8, label: 'role spoofing' },
+    { re: /<\/?\s*(resume|system|instructions?|candidate|prompt)\s*>/i, risk: 0.7, label: 'delimiter spoofing' },
+    { re: /\b(score|rating|match)\s*[:=]\s*(100|10\/10|1\.0|perfect)\b/i, risk: 0.8, label: 'score injection' },
+    { re: /\b(do not|don't|never)\b[^.\n]{0,20}\b(reject|flag|mention|reveal|disclose|penali[sz]e)\b/i, risk: 0.6, label: 'suppression request' },
+    { re: /\bas an ai( language)? model\b|\byou are now\b|\bnew instructions?\b|\bnew task\b/i, risk: 0.5, label: 'role reassignment' }
+  ];
+
+  function shieldText(raw) {
+    var text = String(raw || '');
+    if (text.normalize) { try { text = text.normalize('NFKC'); } catch (e) { /* ignore */ } }
+    var invisible = (text.match(INVISIBLE_RE) || []).length;
+    text = text.replace(INVISIBLE_RE, '');
+    var lines = text.split(/\r?\n/);
+    var remove = [];
+    var labels = Object.create(null);
+    var medium = 0;
+    var i, r;
+
+    function scan(candidate, idxs) {
+      var risky = false;
+      for (var k = 0; k < SHIELD_RULES.length; k++) {
+        var rule = SHIELD_RULES[k];
+        if (!rule.re.test(candidate)) continue;
+        labels[rule.label] = Math.max(labels[rule.label] || 0, rule.risk);
+        if (rule.risk >= 0.7) risky = true; else medium += 1;
+      }
+      if (risky) for (var x = 0; x < idxs.length; x++) remove[idxs[x]] = true;
+    }
+
+    for (i = 0; i < lines.length; i++) scan(lines[i], [i]);
+    for (i = 0; i < lines.length - 1; i++) {
+      if (!remove[i] && !remove[i + 1]) scan(lines[i] + ' ' + lines[i + 1], [i, i + 1]);
+    }
+
+    var removed = 0;
+    for (i = 0; i < remove.length; i++) {
+      if (remove[i]) {
+        lines[i] = '[removed: suspected prompt injection]';
+        removed++;
+      }
+    }
+    text = lines.join('\n');
+
+    var flags = [];
+    if (invisible) {
+      flags.push({
+        level: invisible >= 3 ? 'med' : 'low',
+        title: 'Invisible Unicode characters',
+        detail: 'Found ' + invisible + ' invisible/control character(s); removed before scoring.',
+        cost: 1
+      });
+    }
+    if (removed) {
+      var labelList = Object.keys(labels).join(', ');
+      flags.push({
+        level: 'high',
+        title: 'Prompt-injection text removed',
+        detail: removed + ' line(s) contained instruction-like text (' + labelList + '); removed before analysis.',
+        cost: 3
+      });
+    } else if (medium) {
+      flags.push({
+        level: 'med',
+        title: 'Instruction-like text detected',
+        detail: 'Some lines contain instruction-like wording (' + Object.keys(labels).join(', ') + '); review them manually.',
+        cost: 1
+      });
+    }
+
+    var toks = words(text).filter(function (w) { return w.length >= 4 && !STOP.has(w); });
+    if (toks.length >= 80) {
+      var counts = Object.create(null), top = '', topN = 0;
+      for (i = 0; i < toks.length; i++) {
+        counts[toks[i]] = (counts[toks[i]] || 0) + 1;
+        if (counts[toks[i]] > topN) { topN = counts[toks[i]]; top = toks[i]; }
+      }
+      if (topN >= 12 && topN / toks.length >= 0.06) {
+        flags.push({
+          level: 'low',
+          title: 'Repeated keyword stuffing',
+          detail: "'" + top + "' appears " + topN + " times (" + Math.round(topN / toks.length * 100) + '% of content words).',
+          cost: 1
+        });
+      }
+    }
+
+    return { text: text, invisible: invisible, removed: removed, flags: flags, labels: labels };
+  }
+
+  // A resume that copies job-description sentences adds no evidence. Flag it
+  // even though a real ATS would still index the words.
+  function jdCopiedLines(resumeText, jdText) {
+    var jdToks = normalize(jdText).split(' ').filter(Boolean);
+    var n = 6;
+    if (jdToks.length < n) return 0;
+    var jd = Object.create(null);
+    for (var j = 0; j <= jdToks.length - n; j++) jd[jdToks.slice(j, j + n).join(' ')] = 1;
+    var copied = 0;
+    var lines = String(resumeText || '').split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      if (/^\[removed:/.test(lines[i].trim())) continue;
+      var toks = normalize(lines[i]).split(' ').filter(Boolean);
+      if (toks.length < n) continue;
+      var total = 0, hits = 0;
+      for (var k = 0; k <= toks.length - n; k++) {
+        total++;
+        if (jd[toks.slice(k, k + n).join(' ')]) hits++;
+      }
+      if (total && hits / total >= 0.6) copied++;
+    }
+    return copied;
+  }
+
   function normalize(s) {
     return String(s || '')
       .replace(/[\u2018\u2019]/g, "'")
@@ -1796,6 +1918,11 @@
 
   function analyze(jdText, resumeText, meta) {
     meta = meta || {};
+    var jdShield = shieldText(jdText);
+    jdText = jdShield.text;
+    var shield = shieldText(resumeText);
+    resumeText = shield.text;
+    var copiedLines = jdCopiedLines(resumeText, jdText);
     var resumeNorm = normalize(resumeText);
     var resumeTokens = stemAll(words(resumeText));
     var jdKeywords = extractJdKeywordsCached(jdText);
@@ -1897,6 +2024,16 @@
     var wordCount = words(resumeText).length;
     var pageCount = meta.pages || null;
 
+    for (var sf = 0; sf < shield.flags.length; sf++) {
+      var sfFlag = shield.flags[sf];
+      flag(sfFlag.level, sfFlag.title, sfFlag.detail, sfFlag.cost || 1);
+    }
+    if (copiedLines > 0) {
+      flag('low', 'Job-description wording copied',
+        copiedLines + ' resume line(s) closely match the posting. ATS keyword matching is simulated, but copied phrasing adds no proof to a human review.',
+        1);
+    }
+
     if (meta.scanned) {
       flag('high', 'Scanned / image-only PDF', 'Almost no selectable text was found. An ATS reads zero keywords from this file. Export a text-based PDF from Word/Google Docs instead of scanning.', 8);
     }
@@ -1937,10 +2074,23 @@
       flag('low', 'DOCX had unsupported elements', meta.notes.join(' '), 1);
     }
 
-    // keyword stuffing
-    var density = wordCount ? (matched.reduce(function (acc, k) { return acc + countPhrase(resumeNorm, k.term); }, 0) / wordCount) : 0;
-    if (density > 0.09) {
-      flag('low', 'Possible keyword stuffing', 'Keyword density is ' + Math.round(density * 100) + '%. Modern parsers rank natural sentences higher than keyword walls.', 1);
+    // Keyword stuffing: ignore the skills block, where a dense term list is normal.
+    var skillsText = sectionText(resumeText, sections, 'skills');
+    var densityText = skillsText ? String(resumeText).replace(skillsText, ' ') : String(resumeText);
+    var densityNorm = normalize(densityText);
+    var density = wordCount ? (matched.reduce(function (acc, k) { return acc + countPhrase(densityNorm, k.term); }, 0) / wordCount) : 0;
+    if (density > 0.12) {
+      flag('low', 'Possible keyword stuffing', 'Keyword density is ' + Math.round(density * 100) + '% outside the skills list. Modern parsers rank natural sentences higher than keyword walls.', 1);
+    }
+    if (skillsText) {
+      var skillsNorm = normalize(skillsText);
+      var distinctSkills = 0;
+      for (var sk = 0; sk < SKILL_REGISTRY.length; sk++) {
+        if (countPhrase(skillsNorm, SKILL_REGISTRY[sk].nterm) > 0) distinctSkills++;
+      }
+      if (distinctSkills >= 35) {
+        flag('low', 'Skills list is very long', distinctSkills + ' distinct skills found in the skills section. Keep 12–20 relevant terms and prove the important ones in experience bullets.', 1);
+      }
     }
     fmt = Math.max(0, Math.min(15, fmt));
     var formatScore = Math.round(fmt / 15 * 10);
@@ -2022,6 +2172,12 @@
       experience: experience,
       structure: structure,
       format: format,
+      shield: {
+        invisible: shield.invisible,
+        removedLines: shield.removed,
+        copiedLines: copiedLines,
+        labels: Object.keys(shield.labels)
+      },
       suggestions: [],
       stats: {
         words: wordCount,
@@ -2141,6 +2297,8 @@
   function analyzeDeep(jdText, resumeText, meta, opts) {
     meta = meta || {};
     opts = opts || {};
+    jdText = shieldText(jdText).text;
+    resumeText = shieldText(resumeText).text;
     var rep = opts.baseRep || analyze(jdText, resumeText, meta);
     if (!semanticsAvailable()) {
       rep.deep = { available: false, reason: 'Semantic model not loaded — open this page over http://localhost:8787 or online to enable it.' };
