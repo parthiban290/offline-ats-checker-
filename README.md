@@ -5,8 +5,9 @@ Screen resumes against a job description without uploading anything. No accounts
 ## What it does
 
 - **Single check:** paste a job description + one resume (PDF/DOCX/TXT) → score out of 100 with grade, missing/matched keywords, section & format warnings, and exactly what an ATS extracts.
-- **Deep semantic analysis:** tick the box to run MiniLM embeddings locally — KeyBERT-style keyphrases plus sentence-by-sentence requirement matching catches paraphrases a keyword check misses. Optional and slower; works over `localhost`/hosted URLs (not `file://`).
-- **Bulk screen:** drop a ZIP of many resumes → each is scored and sorted into **Selected** (above cut-off) / **Rejected** lanes. Move cards manually or drag them between lanes. Adjust the cut-off slider; non-manual candidates re-sort live. A quick semantic pass refines scores automatically, and a **Deep AI pass** button runs the full analysis on demand.
+- **Screening recommendation:** an evidence-backed **Shortlist / Review / Do not shortlist yet** result with must-have gates and quoted resume lines. It always requires human review — no automatic rejection.
+- **Deep semantic analysis:** tick the box to run MiniLM embeddings plus a small ms-marco cross-encoder locally — KeyBERT-style keyphrases, structured requirement parsing, and sentence-by-sentence evidence reranking catch paraphrases a keyword check misses. Optional and slower; works over `localhost`/hosted URLs (not `file://`).
+- **Bulk screen:** drop a ZIP of many resumes → each is scored and sorted into **Selected** (above cut-off) / **Rejected** lanes. Move cards manually or drag them between lanes. Adjust the cut-off slider; non-manual candidates re-sort live. A quick semantic pass refines scores automatically, and a **Deep semantic pass** button runs the full analysis on demand.
 - **Outcome emails:** generate one ready-to-send `.eml` per candidate (`selected/` / `rejected/`) plus a `queue.csv` — zero setup. Or connect your office SMTP and send them all from inside the app.
 - **Export:** shortlist CSV.
 
@@ -17,7 +18,7 @@ The total is 100 points across five sub-scores:
 | Sub-score | Weight | What it measures |
 |-----------|-------:|------------------|
 | Keyword & skills match | 30 | Dictionary + O*NET software terms, certifications, acronyms and posting phrases found in the resume (required terms weigh more than "nice to have") |
-| Requirement match | 20 | Sentence-level meaning: requirement lines from the posting vs resume bullets. Lexical word overlap by default; MiniLM cosine similarity in the deep pass |
+| Requirement match | 20 | Sentence-level meaning: structured requirement lines from the posting vs resume bullets. Lexical word overlap by default; MiniLM cosine similarity plus ms-marco cross-encoder evidence reranking in the deep pass |
 | Experience match | 25 | Years vs the posting's minimum, seniority, domain and job-title alignment |
 | Sections & contact | 15 | Standard headings plus email, phone, LinkedIn, location, metrics and action verbs |
 | Format safety | 10 | Parser hazards: scanned PDFs, columns, tables, exotic bullets, keyword stuffing |
@@ -190,7 +191,7 @@ Edit `index.html` title/header, then in the app click **Edit email templates** t
 
 - ✅ Single resume check (PDF/DOCX/TXT)
 - ✅ Bulk ZIP screening
-- ✅ Deep semantic analysis over `http://127.0.0.1:8787` or a hosted URL (uses the vendored MiniLM model; `file://` falls back to offline scoring)
+- ✅ Deep semantic analysis over `http://127.0.0.1:8787` or a hosted URL (uses the vendored MiniLM + ms-marco cross-encoder models; `file://` falls back to offline scoring)
 - ✅ `.eml` email draft export (open in Outlook/Mail/Gmail drafts)
 - ✅ CSV export
 - ❌ Real email sending via SMTP (needs `.env` + `start-email-server.bat`)
@@ -211,7 +212,7 @@ Everything runs in this browser tab. The only network activity is the optional l
 
 ## Tech
 
-PDF.js + Mammoth.js + fflate + compromise, all vendored locally under `vendor/`. The optional semantic pass uses transformers.js with a vendored `Xenova/all-MiniLM-L6-v2` ONNX model (`vendor/models/`); inference is in-browser WASM and no text or model traffic leaves the machine. The skill taxonomy at `data/onet-skills.js` is generated from the O*NET 31.0 Software Skills list (see attribution below).
+PDF.js + Mammoth.js + fflate + compromise, all vendored locally under `vendor/`. The optional semantic pass uses transformers.js with vendored `Xenova/all-MiniLM-L6-v2` embeddings (~23 MB) and `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder reranking (~23 MB) under `vendor/models/`; inference is in-browser WASM and no text or model traffic leaves the machine. The skill taxonomy at `data/onet-skills.js` is generated from the O*NET 31.0 Software Skills list (see attribution below).
 
 ---
 
@@ -222,6 +223,8 @@ PDF.js + Mammoth.js + fflate + compromise, all vendored locally under `vendor/`.
 ```bash
 node tools/build-onet-skills.mjs "path/to/db_31_0_text/Software Skills.txt"
 ```
+
+`vendor/models/Xenova/all-MiniLM-L6-v2` is converted from `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). `vendor/models/Xenova/ms-marco-MiniLM-L-6-v2` is converted from `cross-encoder/ms-marco-MiniLM-L6-v2` (Apache-2.0); see the vendored `MODEL_CARD.md`.
 
 ---
 
@@ -240,5 +243,5 @@ node tools/build-onet-skills.mjs "path/to/db_31_0_text/Software Skills.txt"
 | `tools/build-onet-skills.mjs` | Regenerates the taxonomy from the O*NET text file |
 | `.env.example` | SMTP config template (copy to `.env`) |
 | `package.json` | Node dependencies (nodemailer) |
-| `vendor/` | PDF.js, Mammoth.js, fflate, compromise, transformers.js + MiniLM model |
-| `test/` | 66 engine checks + sample resumes/ZIP (`node test/engine.test.js`) |
+| `vendor/` | PDF.js, Mammoth.js, fflate, compromise, transformers.js + MiniLM / ms-marco models |
+| `test/` | 134 engine checks + sample resumes/ZIP (`node test/engine.test.js`) |

@@ -250,11 +250,12 @@
 </script>
 <script type="module" src="vendor/transformers.min.js"></script>
 <script type="module">
-/* Semantic match adapter (transformers.js + all-MiniLM-L6-v2) — fully local.
-   Model weights vendored at vendor/models/Xenova/all-MiniLM-L6-v2/*. Nothing
+/* Semantic match adapter (transformers.js + all-MiniLM-L6-v2 + ms-marco
+   cross-encoder) — fully local. Model weights vendored at
+   vendor/models/Xenova/{all-MiniLM-L6-v2,ms-marco-MiniLM-L-6-v2}/*. Nothing
    is downloaded from the internet; inference runs entirely in-browser (WASM).
    The resume/JD text never leaves the page. */
-import { pipeline, env } from './vendor/transformers.min.js';
+import { pipeline, env, AutoTokenizer, AutoModelForSequenceClassification } from './vendor/transformers.min.js';
 
 (function () {
   env.allowRemoteModels = false;
@@ -301,6 +302,48 @@ import { pipeline, env } from './vendor/transformers.min.js';
     return run.then(function () { return keys.map(function (t) { return cache.get(t); }); });
   };
   window.ATS_AI.ready = function () { return getPipe().then(function () { return true; }); };
+
+  var rerankerPromise = null;
+  function getReranker() {
+    if (!rerankerPromise) {
+      rerankerPromise = Promise.all([
+        AutoTokenizer.from_pretrained('Xenova/ms-marco-MiniLM-L-6-v2'),
+        AutoModelForSequenceClassification.from_pretrained('Xenova/ms-marco-MiniLM-L-6-v2', { quantized: true })
+      ]).then(function (loaded) {
+        return { tokenizer: loaded[0], model: loaded[1] };
+      });
+    }
+    return rerankerPromise;
+  }
+  window.ATS_AI.rerankPairs = function (pairs) {
+    if (!pairs || !pairs.length) return Promise.resolve([]);
+    var queries = [], passages = [];
+    for (var i = 0; i < pairs.length; i++) {
+      var pair = pairs[i] || {};
+      queries.push(String(pair.query || ''));
+      passages.push(String(pair.passage || ''));
+    }
+    return getReranker().then(function (reranker) {
+      var inputs = reranker.tokenizer(queries, {
+        text_pair: passages,
+        padding: true,
+        truncation: true,
+        max_length: 512
+      });
+      return reranker.model(inputs);
+    }).then(function (out) {
+      var logits = out.logits || out;
+      var data = logits.data;
+      var dims = logits.dims || [pairs.length, 1];
+      var stride = dims[dims.length - 1] || 1;
+      var scores = [];
+      for (var s = 0; s < pairs.length; s++) scores.push(Number(data[s * stride]));
+      return scores;
+    });
+  };
+  window.ATS_AI.rerankReady = function () {
+    return getReranker().then(function () { return true; });
+  };
 })();
 </script>
 </body>
