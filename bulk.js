@@ -399,7 +399,7 @@
           .catch(function () { /* keep the previous score */ })
           .then(function () { i++; return next(); });
       }
-      $('#bulkHint').textContent = 'Running deep semantic analysis locally — the first run loads the MiniLM model.';
+      $('#bulkHint').textContent = 'Running deep semantic analysis locally — the first run loads the MiniLM and cross-encoder models.';
       next().then(function () {
         state.candidates.sort(function (a, b) { return b.score - a.score; });
         applyThreshold(false);
@@ -451,6 +451,10 @@
     if (c.email) meta.push('<span class="addr">' + esc(c.email) + '</span>');
     else meta.push('<span class="mini-chip bad">no email found</span>');
     if (c.rep) meta.push('<span class="mini-chip">' + Math.round(c.rep.keywords.coverage * 100) + '% kw</span>');
+    if (c.rep && c.rep.shortlist) {
+      var tier = c.rep.shortlist.tier || 'hold';
+      meta.push('<span class="mini-chip ' + tier + '">' + esc(c.rep.shortlist.label) + '</span>');
+    }
     if (c.error) meta.push('<span class="mini-chip bad">' + esc(c.error) + '</span>');
     if (c.locked) meta.push('<span class="mini-chip">manual</span>');
 
@@ -891,10 +895,12 @@
   }
 
   function exportCsv() {
-    var rows = [['decision', 'name', 'email', 'score', 'grade', 'file', 'missing_keywords']];
+    var rows = [['decision', 'recommendation', 'name', 'email', 'score', 'grade', 'must_evidence', 'file', 'missing_keywords']];
     state.candidates.forEach(function (c) {
+      var sl = c.rep && c.rep.shortlist ? c.rep.shortlist : null;
       rows.push([
-        c.decision, c.name, c.email, c.score, c.grade, c.fileName,
+        c.decision, sl ? sl.label : '', c.name, c.email, c.score, c.grade,
+        sl ? sl.mustHave.matched + '/' + sl.mustHave.total : '', c.fileName,
         c.rep ? c.rep.keywords.missing.map(function (k) { return k.term; }).join(' | ') : ''
       ]);
     });

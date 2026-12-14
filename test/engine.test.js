@@ -130,6 +130,40 @@ ok(Math.abs(ATS.cosineSim([1, 0], [1, 0]) - 1) < 1e-9, 'cosine identical vectors
 var picks = ATS.mmrSelect([[1, 0], [1, 0.01], [0, 1]], [1, 0], 2, 0.5);
 ok(picks.length === 2 && picks[0].index !== picks[1].index, 'MMR selects distinct phrases', picks);
 
+console.log('\n== structured requirements / anchor gating ==');
+var structuredJd = [
+  'Requirements',
+  '- Must have Python and AWS.',
+  '- B.Tech in Computer Science.',
+  '- 5+ years of experience.',
+  'Preferred Qualifications',
+  '- Kubernetes is a plus.',
+  'Benefits',
+  '- Health insurance.'
+].join('\n');
+var structured = ATS.extractJdRequirements(structuredJd);
+ok(structured.some(function (r) { return /Python/.test(r.text) && r.importance === 'must'; }), 'must-have requirement marked must', structured);
+ok(structured.some(function (r) { return /Kubernetes/.test(r.text) && r.importance === 'nice'; }), 'preferred requirement marked nice', structured);
+ok(!structured.some(function (r) { return /Health insurance/.test(r.text); }), 'benefits excluded from requirements', structured);
+var yearsReq = structured.filter(function (r) { return /5\+ years/.test(r.text); })[0];
+ok(yearsReq && yearsReq.kind === 'years' && yearsReq.minYears === 5, 'years requirement parsed', yearsReq);
+var degreeReq = structured.filter(function (r) { return /B\.Tech/.test(r.text); })[0];
+ok(degreeReq && degreeReq.kind === 'degree' && degreeReq.degree.level === 'bachelor', 'degree requirement parsed', degreeReq);
+var beReq = ATS.extractJdRequirements('Requirements\n- Must be able to work independently.')[0];
+ok(beReq && beReq.kind !== 'degree' && !beReq.degree, 'ordinary "be able" is not a degree requirement', beReq);
+var masterDataReq = ATS.extractJdRequirements('Requirements\n- Master data management experience.')[0];
+ok(masterDataReq && masterDataReq.kind !== 'degree', 'master data is not a degree requirement', masterDataReq);
+var beDegreeReq = ATS.extractJdRequirements('Requirements\n- B.E. in Computer Science.')[0];
+ok(beDegreeReq && beDegreeReq.kind === 'degree' && beDegreeReq.degree.level === 'bachelor', 'B.E. degree parsed without matching "be"', beDegreeReq);
+var skillReq = structured.filter(function (r) { return /Python/.test(r.text); })[0];
+ok(skillReq && skillReq.terms.some(function (t) { return t.term === 'AWS'; }), 'requirement skill anchors identified', skillReq && skillReq.terms);
+
+var partialJd = 'Requirements\n- Must have Python and AWS.';
+var partialMean = ATS.buildMeaning(partialJd, 'Skills\nPython development.');
+ok(partialMean.units[0].coverage <= 0.55 && partialMean.units[0].status !== 'matched', 'one of two required skills is partial, not matched', partialMean.units[0]);
+var softMean = ATS.buildMeaning('Requirements\n- Strong communication skills.', 'Summary\nBuilt dashboards with React.');
+ok(softMean.units[0].status === 'missing', 'unrelated soft-skill requirement is missing', softMean.units[0]);
+
 console.log('\n== regression: JD extraction quality ==');
 const qualityJd = [
   'About the Company',
@@ -201,6 +235,22 @@ ok(qualityRep.keywords.matched.some(k => k.term === 'Security'), 'security match
 ok(qualityRep.keywords.coreMissing.every(k => k.kind !== 'general'), 'core gaps exclude general skills');
 ok(!qualityRep.suggestions.some(s => /missing core skill/i.test(s.title)), 'matched core skills do not produce core-gap suggestion');
 ok(!qualityRep.suggestions.some(s => /exact job title/i.test(s.title)), 'title suggestion suppressed when title matches');
+ok(qualityRep.shortlist && qualityRep.shortlist.tier === 'shortlist', 'strong evidence recommends shortlist', qualityRep.shortlist);
+ok(qualityRep.shortlist.mustHave.total >= 7 && qualityRep.shortlist.mustHave.matched >= 7, 'shortlist reports must-have evidence counts', qualityRep.shortlist.mustHave);
+ok(qualityRep.shortlist.reasons.every(r => r.tone && r.text), 'shortlist reasons are labelled', qualityRep.shortlist.reasons);
+ok(qualityRep.shortlist.gates.some(g => g.key === 'must_have' && g.status !== 'fail'), 'shortlist must-have gate does not fail');
+ok(qualityRep.keywords.requiredTotal === qualityRep.keywords.requiredMatched + qualityRep.keywords.requiredMissing.length, 'required term counts reconcile', qualityRep.keywords);
+
+const gatedJd = 'Requirements\n- Python.\n- SQL.\n- AWS.\n- Docker.\n- Kubernetes.';
+const gatedRep = ATS.analyze(gatedJd, 'Python developer with SQL.', {});
+console.log('gated', gatedRep.total, gatedRep.shortlist.tier, gatedRep.shortlist.mustHave);
+ok(gatedRep.shortlist.tier === 'hold', 'multiple missing required terms blocks shortlist', gatedRep.shortlist);
+ok(gatedRep.shortlist.gates.some(g => g.key === 'must_have' && g.status === 'fail'), 'missing required terms fail the must-have gate');
+ok(gatedRep.shortlist.reasons.some(r => r.tone === 'bad' && /required term/i.test(r.text)), 'missing required terms are explained');
+
+const scannedGate = ATS.analyze(S.jd, S.resume, { kind: 'pdf', pages: 2, scanned: true, charPerPage: 12, columns: false });
+ok(scannedGate.shortlist.tier === 'review', 'low parse confidence requires manual review', scannedGate.shortlist);
+ok(scannedGate.shortlist.reasons.some(r => /low confidence/i.test(r.text)), 'low parse confidence is explained');
 
 const softJd = 'Requirements\n- Python.\n- Strong communication skills.';
 const softRep = ATS.analyze(softJd, 'Python developer. Built APIs.', {});
@@ -274,12 +324,47 @@ ok(!skillsOnly.format.some(f => /keyword stuffing/i.test(f.title)), 'dense skill
     ok(deep.deep.available === true, 'deep pass runs with an injected adapter');
     ok(deep.meaning.source === 'embeddings', 'deep pass uses embedding source', deep.meaning.source);
     ok(deep.meaning.reqCov > 0.5, 'semantic requirement coverage > 50%', deep.meaning.reqCov);
+    ok(deep.meaning.reqCov + 1e-9 >= ATS.buildMeaning(meaningJd, meaningResume).reqCov, 'deep pass does not lower lexical coverage', deep.meaning.reqCov);
     ok(deep.keywords.similarity > 0 && deep.keywords.similarity <= 1, 'deep pass records cosine similarity', deep.keywords.similarity);
     var base = ATS.analyze(meaningJd, meaningResume, {});
     ATS.applyDocSimilarity(base, fakeVec(meaningJd), fakeVec(meaningResume));
     ok(base.meaning.source === 'embeddings-doc', 'applyDocSimilarity upgrades the meaning source', base.meaning.source);
   } catch (e) {
     ok(false, 'deep pass exception', String(e && e.stack || e));
+  } finally {
+    delete globalThis.ATS_AI;
+  }
+
+  var rerankCalls = 0;
+  globalThis.ATS_AI = {
+    embedBatch: function (texts) { return Promise.resolve(texts.map(fakeVec)); },
+    rerankPairs: function (pairs) {
+      rerankCalls++;
+      ok(pairs.length > 0 && pairs.length <= 20, 'reranker receives capped candidate pairs', pairs.length);
+      return Promise.resolve(pairs.map(function (p, i) { return i === 0 ? 8 : 0; }));
+    }
+  };
+  try {
+    var reranked = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
+    ok(reranked.deep.rerank === true, 'deep pass uses the cross-encoder when available');
+    ok(reranked.deep.model.indexOf('ms-marco') !== -1, 'deep pass reports the reranker model');
+    ok(rerankCalls === 1, 'cross-encoder runs once per deep analysis', rerankCalls);
+    ok(reranked.meaning.units.some(function (u) { return typeof u.rerankScore === 'number'; }), 'rerank scores are attached to evidence');
+  } catch (e) {
+    ok(false, 'rerank pass exception', String(e && e.stack || e));
+  } finally {
+    delete globalThis.ATS_AI;
+  }
+
+  globalThis.ATS_AI = {
+    embedBatch: function (texts) { return Promise.resolve(texts.map(fakeVec)); },
+    rerankPairs: function () { return Promise.reject(new Error('reranker unavailable')); }
+  };
+  try {
+    var fallback = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
+    ok(fallback.deep.available === true && fallback.deep.rerank === false, 'reranker failure falls back to embeddings', fallback.deep);
+  } catch (e) {
+    ok(false, 'reranker fallback exception', String(e && e.stack || e));
   } finally {
     delete globalThis.ATS_AI;
   }

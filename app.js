@@ -1471,6 +1471,143 @@
     return units.length ? units.join('\n') : String(jdText || '');
   }
 
+  var RESPONSIBILITY_SECTION = /^(key )?(responsibilities|duties|what you.?ll do|day.to.day|the day to day)\b/i;
+  var MUST_CUE = /\b(must|required?|essential|mandatory|minimum)\b/i;
+  var PREFERRED_CUE = /\b(preferred|nice\s*to\s*have|good\s*to\s*have|bonus|desired|added\s*advantage|advantageous|a\s*plus)\b/i;
+  var DEGREE_CUE = /\b(degree|bachelor(?:['\u2019]s)?|master(?:['\u2019]s)?(?:\s+(?:degree|of|in)\b)|b\.?tech|m\.?tech|bsc|msc|mba|bca|mca|associate degree|ph\.?d|doctorate)\b/i;
+  var B_E_DEGREE = /\bB\.?E\.?(?=\s+(?:in|from|degree)\b)/;
+
+  function jdSectionMap(lines) {
+    var out = [];
+    var section = 'requirement';
+    for (var i = 0; i < lines.length; i++) {
+      var raw = String(lines[i] || '').trim();
+      var bullet = /^[\-\u2022\u25AA\u25CF\u00B7*]\s*/.test(raw);
+      var clean = raw.replace(/^[\-\u2022\u25AA\u25CF\u00B7*]+\s*/, '').replace(/:$/, '').trim();
+      if (!bullet && clean && isSectionHeading(clean)) {
+        if (NON_REQUIREMENT_SECTION.test(clean)) section = 'none';
+        else if (RESPONSIBILITY_SECTION.test(clean)) section = 'responsibility';
+        else if (JD_PREFERRED.test(clean)) section = 'preferred';
+        else if (REQUIREMENT_SECTION.test(clean)) section = 'requirement';
+      }
+      out[i] = section;
+    }
+    return out;
+  }
+
+  function requirementLineIndex(lines, unit) {
+    var target = normalize(unit);
+    if (!target) return -1;
+    var shortTarget = target.slice(0, 100);
+    for (var i = 0; i < lines.length; i++) {
+      var line = normalize(lines[i]);
+      if (line.indexOf(target) !== -1 || (shortTarget && line.indexOf(shortTarget) !== -1)) return i;
+    }
+    return -1;
+  }
+
+  function parseYearsRequirement(text) {
+    var s = String(text || '');
+    var m = /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:-|–|to)?\s*(\d{1,2}(?:\.\d)?)?\s*(?:years?|yrs?)/i.exec(s);
+    if (!m) return { min: 0, max: 0 };
+    var before = s.slice(Math.max(0, m.index - 18), m.index).toLowerCase();
+    if (/more than|over |nearly|almost|less than|up to/.test(before) && parseFloat(m[1]) > 10) return { min: 0, max: 0 };
+    var min = parseFloat(m[1]);
+    var max = m[2] != null ? parseFloat(m[2]) : min;
+    if (!(min >= 0) || min > 40) return { min: 0, max: 0 };
+    if (!(max >= min) || max > 40) max = min;
+    return { min: min, max: max };
+  }
+
+  function parseDegreeRequirement(text) {
+    var s = String(text || '');
+    var beDegree = B_E_DEGREE.test(s);
+    if (!DEGREE_CUE.test(s) && !beDegree) return null;
+    var level = /\b(ph\.?d|doctorate)\b/i.test(s) ? 'doctorate'
+      : /\b(master|m\.?tech|msc|mba)\b/i.test(s) ? 'master'
+        : /\b(bachelor|b\.?tech|bsc|bca|undergraduate)\b/i.test(s) || beDegree ? 'bachelor'
+          : /\b(associate degree|diploma)\b/i.test(s) ? 'associate' : 'degree';
+    var field = /\b(computer science|information technology|software engineering|computer engineering|information systems)\b/i.test(s) ? 'computer science / IT'
+      : /\b(accounting|finance|commerce|business administration)\b/i.test(s) ? 'business / finance'
+        : '';
+    return { level: level, field: field };
+  }
+
+  var CERT_ALIAS_SET = new Set();
+  (function () {
+    for (var i = 0; i < CERTIFICATIONS.length; i++) {
+      var row = CERTIFICATIONS[i];
+      CERT_ALIAS_SET.add(normalize(row[0]));
+      for (var a = 2; a < row.length; a++) CERT_ALIAS_SET.add(normalize(row[a]));
+    }
+  })();
+
+  function requirementSkillTerms(text) {
+    var norm = normalize(text);
+    var out = [];
+    var seen = Object.create(null);
+    for (var i = 0; i < SKILL_REGISTRY.length; i++) {
+      var entry = SKILL_REGISTRY[i];
+      if (seen[entry.nterm]) continue;
+      var variants = [entry.nterm].concat(entry.aliases);
+      var found = false;
+      for (var v = 0; v < variants.length; v++) {
+        if (variants[v] && countPhrase(norm, variants[v]) > 0) { found = true; break; }
+      }
+      if (!found) continue;
+      seen[entry.nterm] = 1;
+      out.push({ term: entry.term, aliases: [entry.nterm].concat(entry.aliases), weight: entry.weight, cat: entry.cat, nterm: entry.nterm });
+    }
+    return out;
+  }
+
+  function extractJdRequirements(jdText) {
+    var lines = String(jdText || '').split(/\r?\n/);
+    var sections = jdSectionMap(lines);
+    var units = extractRequirementUnits(jdText);
+    var out = [];
+    for (var i = 0; i < units.length; i++) {
+      var text = units[i];
+      var lineIndex = requirementLineIndex(lines, text);
+      var line = lineIndex >= 0 ? String(lines[lineIndex] || '') : '';
+      var section = lineIndex >= 0 ? sections[lineIndex] : 'requirement';
+      if (section === 'none') continue;
+      var importance = 'must';
+      if (MUST_CUE.test(line) || MUST_CUE.test(text)) importance = 'must';
+      else if (section === 'preferred' || PREFERRED_CUE.test(line)) importance = 'nice';
+      else if (section === 'responsibility') importance = 'context';
+      var years = parseYearsRequirement(text);
+      var degree = parseDegreeRequirement(text);
+      var terms = requirementSkillTerms(text);
+      var kind = years.min > 0 ? 'years'
+        : degree ? 'degree'
+          : terms.some(function (t) { return CERT_ALIAS_SET.has(t.nterm); }) ? 'certification'
+            : terms.length && terms.every(function (t) { return t.cat === 'general'; }) ? 'soft'
+              : terms.length ? 'skill' : 'other';
+      var anchorWeights = Object.create(null);
+      for (var ti = 0; ti < terms.length; ti++) {
+        var anchorTokens = uniqContentTokens(terms[ti].term);
+        for (var ai = 0; ai < anchorTokens.length; ai++) {
+          anchorWeights[anchorTokens[ai]] = Math.max(anchorWeights[anchorTokens[ai]] || 0, Math.max(2, terms[ti].weight));
+        }
+      }
+      out.push({
+        text: text,
+        importance: importance,
+        section: section,
+        kind: kind,
+        minYears: years.min,
+        maxYears: years.max,
+        degree: degree,
+        terms: terms,
+        anchorWeights: anchorWeights,
+        hasOr: /\bor\b|\//i.test(text),
+        weight: importance === 'must' ? 1 : importance === 'nice' ? 0.55 : 0.3
+      });
+    }
+    return out;
+  }
+
   function extractResumeUnits(resumeText, limit) {    var max = limit || 60;
     var lines = String(resumeText || '').split(/\r?\n/);
     var units = [];
@@ -1576,6 +1713,34 @@
     return clamp01(cov);
   }
 
+  function requirementTokenWeight(tok, req) {
+    if (req && req.anchorWeights && req.anchorWeights[tok]) return req.anchorWeights[tok];
+    return 0.9;
+  }
+
+  function requirementAnchorHits(req, resumeNorm, resumeTokens) {
+    if (!req || !req.terms || !req.terms.length) return 0;
+    var hits = 0;
+    for (var i = 0; i < req.terms.length; i++) {
+      var kw = req.terms[i];
+      if (keywordHit({ term: kw.term, aliases: kw.aliases || [kw.nterm || kw.term] }, resumeNorm, resumeTokens)) hits++;
+    }
+    return hits;
+  }
+
+  function anchorGatedCoverage(req, cov, resumeNorm, resumeTokens) {
+    if (!req || !req.terms || !req.terms.length) return cov;
+    var hits = requirementAnchorHits(req, resumeNorm, resumeTokens);
+    if (hits === 0) return Math.min(cov, 0.35);
+    if (req.hasOr) return cov;
+    if (hits / req.terms.length < 0.5) return Math.min(cov, 0.55);
+    return cov;
+  }
+
+  function requirementCredit(status) {
+    return status === 'matched' ? 1 : status === 'partial' ? 0.5 : 0;
+  }
+
   // Lexical meaning matching: compare requirement sentences against the
   // resume's own sentences. Coverage = share of a requirement's content
   // tokens that appear anywhere in the resume. This is the synchronous
@@ -1587,7 +1752,7 @@
     var sections = detectSections(resumeText);
     var resumeNorm = normalize(resumeText);
     var resumeTokens = stemAll(words(resumeText));
-    var unitTexts = extractRequirementUnits(jdText);
+    var requirements = extractJdRequirements(jdText);
     var resumeUnits = extractResumeUnits(resumeText);
     var resumeSet = Object.create(null);
     var rt = uniqContentTokens(resumeText);
@@ -1595,29 +1760,53 @@
     var resumeUnitTokens = resumeUnits.map(uniqContentTokens);
     var details = [];
     var acc = 0;
-    for (var u = 0; u < unitTexts.length; u++) {
-      var toks = uniqContentTokens(unitTexts[u]);
-      if (!toks.length) continue;
-      var hit = 0;
-      for (var t = 0; t < toks.length; t++) if (resumeSet[toks[t]]) hit++;
-      var cov = effectiveUnitCoverage(unitTexts[u], hit / toks.length, {
+    var weightSum = 0;
+    for (var u = 0; u < requirements.length; u++) {
+      var req = requirements[u];
+      var toks = uniqContentTokens(req.text);
+      if (!toks.length && !req.degree && !req.minYears && !req.terms.length) continue;
+      var hitW = 0, totalW = 0;
+      for (var t = 0; t < toks.length; t++) {
+        var tw = requirementTokenWeight(toks[t], req);
+        totalW += tw;
+        if (resumeSet[toks[t]]) hitW += tw;
+      }
+      var baseCov = totalW ? hitW / totalW : 0;
+      var cov = effectiveUnitCoverage(req.text, baseCov, {
         resumeText: resumeText, resumeNorm: resumeNorm, resumeTokens: resumeTokens,
         sections: sections, groups: groups, jdKeywords: jdKeywords
       });
+      cov = anchorGatedCoverage(req, cov, resumeNorm, resumeTokens);
       var status = cov >= 0.6 ? 'matched' : cov >= 0.35 ? 'partial' : 'missing';
-      acc += status === 'matched' ? 1 : status === 'partial' ? 0.5 : 0;
+      var reqWeight = req.weight || 1;
+      acc += requirementCredit(status) * reqWeight;
+      weightSum += reqWeight;
       var evidence = '';
       if (status !== 'missing') {
         var best = 0;
         for (var r = 0; r < resumeUnitTokens.length; r++) {
           var shared = 0;
-          for (var q = 0; q < toks.length; q++) if (resumeUnitTokens[r].indexOf(toks[q]) !== -1) shared++;
+          for (var q = 0; q < toks.length; q++) {
+            if (resumeUnitTokens[r].indexOf(toks[q]) !== -1) shared += requirementTokenWeight(toks[q], req);
+          }
           if (shared > best) { best = shared; evidence = resumeUnits[r]; }
         }
       }
-      details.push({ text: unitTexts[u], status: status, coverage: cov, evidence: evidence.slice(0, 180) });
+      details.push({
+        text: req.text,
+        status: status,
+        coverage: cov,
+        evidence: evidence.slice(0, 180),
+        importance: req.importance,
+        kind: req.kind,
+        minYears: req.minYears,
+        degree: req.degree,
+        anchors: req.terms,
+        hasOr: req.hasOr,
+        weight: reqWeight
+      });
     }
-    var reqCov = details.length ? acc / details.length : 0;
+    var reqCov = weightSum ? acc / weightSum : 0;
     var similarity = textSimilarity(jdText, resumeText);
     var simNorm = clamp01((similarity - 0.12) / 0.5);
     var score = details.length ? 16 * reqCov + 4 * simNorm : 20 * simNorm;
@@ -1666,17 +1855,21 @@
     var totalW = 0, gotW = 0;
     var matched = [], missing = [], requiredMissing = [];
     var processed = 0;
+    var requiredTotal = 0, requiredMatched = 0, niceTotal = 0, niceMatched = 0;
     for (var i = 0; i < jdKeywords.length; i++) {
       var kw = jdKeywords[i];
       if (grouped[kw.term]) continue;
       processed++;
       totalW += kw.weight;
+      var isRequired = kw.req === 'required';
+      if (isRequired) requiredTotal++; else niceTotal++;
       if (keywordHit(kw, resumeNorm, resumeTokens)) {
         gotW += kw.weight;
         matched.push(kw);
+        if (isRequired) requiredMatched++; else niceMatched++;
       } else {
         missing.push(kw);
-        if (kw.req === 'required') requiredMissing.push(kw);
+        if (isRequired) requiredMissing.push(kw);
       }
     }
     for (var gi = 0; gi < groups.length; gi++) {
@@ -1694,8 +1887,10 @@
         if (keywordHit(member, resumeNorm, resumeTokens)) hits.push(member);
       }
       totalW += group.weight;
+      if (anyRequired) requiredTotal++; else niceTotal++;
       if (hits.length) {
         gotW += group.weight;
+        if (anyRequired) requiredMatched++; else niceMatched++;
         for (var hh = 0; hh < hits.length; hh++) matched.push(hits[hh]);
       } else {
         var gkw = {
@@ -1718,6 +1913,10 @@
       matched: matched,
       missing: missing,
       requiredMissing: requiredMissing,
+      requiredTotal: requiredTotal,
+      requiredMatched: requiredMatched,
+      niceTotal: niceTotal,
+      niceMatched: niceMatched,
       totalTerms: processed
     };
   }
@@ -2188,6 +2387,10 @@
         requiredMissing: requiredMissing,
         coreMissing: coreMissing,
         groups: jdKeywords.groups || [],
+        requiredTotal: km.requiredTotal,
+        requiredMatched: km.requiredMatched,
+        niceTotal: km.niceTotal,
+        niceMatched: km.niceMatched,
         coverage: keywordCoverage,
         similarity: meaning.docSim,
         projectedTotal: projectedTotal,
@@ -2317,6 +2520,65 @@
     return !!(ai && (typeof ai.embed === 'function' || typeof ai.embedBatch === 'function'));
   }
 
+  function rerankEvidencePairs(pairs) {
+    var ai = typeof global.ATS_AI !== 'undefined' ? global.ATS_AI : null;
+    if (!ai || typeof ai.rerankPairs !== 'function' || !pairs.length) return Promise.resolve(null);
+    return Promise.resolve().then(function () { return ai.rerankPairs(pairs); }).then(function (scores) {
+      if (!Array.isArray(scores) || scores.length !== pairs.length) return null;
+      var out = [];
+      for (var i = 0; i < scores.length; i++) {
+        var v = scores[i] && typeof scores[i] === 'object' ? scores[i].score : scores[i];
+        v = Number(v);
+        if (!isFinite(v)) return null;
+        out.push(v);
+      }
+      return out;
+    }).catch(function () { return null; });
+  }
+
+  function candidateAnchorHits(unit, text) {
+    if (!unit || !unit.anchors || !unit.anchors.length) return 0;
+    var norm = normalize(text);
+    var toks = stemAll(words(text));
+    var hits = 0;
+    for (var i = 0; i < unit.anchors.length; i++) {
+      var a = unit.anchors[i];
+      if (keywordHit({ term: a.term, aliases: a.aliases || [a.nterm || a.term] }, norm, toks)) hits++;
+    }
+    return hits;
+  }
+
+  function deepEvidencePlan(units, unitVecs, resVecs, resumeUnits, opts) {
+    opts = opts || {};
+    var maxPairs = opts.lite ? 10 : 20;
+    var groups = [];
+    var pairs = [];
+    for (var u = 0; u < units.length; u++) {
+      var scored = [];
+      for (var r = 0; r < resVecs.length; r++) {
+        scored.push({ index: r, sim: cosineSim(unitVecs[u], resVecs[r]), hits: candidateAnchorHits(units[u], resumeUnits[r]) });
+      }
+      scored.sort(function (a, b) {
+        if (b.hits !== a.hits) return b.hits - a.hits;
+        return b.sim - a.sim;
+      });
+      groups[u] = scored;
+    }
+    for (var f = 0; f < units.length && pairs.length < maxPairs; f++) {
+      if (!groups[f].length) continue;
+      pairs.push({ u: f, r: groups[f][0].index, query: units[f].text, passage: resumeUnits[groups[f][0].index] });
+    }
+    if (!opts.lite) {
+      for (var s = 0; s < units.length && pairs.length < maxPairs; s++) {
+        if (groups[s].length < 2) continue;
+        pairs.push({ u: s, r: groups[s][1].index, query: units[s].text, passage: resumeUnits[groups[s][1].index] });
+      }
+    }
+    return rerankEvidencePairs(pairs).then(function (scores) {
+      return { groups: groups, pairs: pairs, scores: scores };
+    });
+  }
+
   // Embedding pass: KeyBERT-style keyphrases (MMR over MiniLM vectors) plus
   // requirement-sentence ↔ resume-sentence matching. Async and optional;
   // analyze() stays synchronous and fully offline.
@@ -2378,81 +2640,112 @@
         }
       }
 
-      var details = [];
-      var acc = 0;
-      for (var u = 0; u < units.length; u++) {
-        var bestSim = -1, bestIdx = -1;
-        for (var r = 0; r < resVecs.length; r++) {
-          var sim = cosineSim(unitVecs[u], resVecs[r]);
-          if (sim > bestSim) { bestSim = sim; bestIdx = r; }
+      return deepEvidencePlan(units, unitVecs, resVecs, resumeUnits, opts).then(function (plan) {
+        var details = [];
+        var acc = 0;
+        var weightSum = 0;
+        for (var u = 0; u < units.length; u++) {
+          var group = plan.groups[u] || [];
+          var bestCandidate = group.length ? group[0] : null;
+          var rerankScore = null;
+          if (plan.scores && plan.scores.length) {
+            var ranked = -Infinity;
+            for (var pi = 0; pi < plan.pairs.length; pi++) {
+              if (plan.pairs[pi].u !== u) continue;
+              var score = plan.scores[pi];
+              if (score > ranked) {
+                ranked = score;
+                rerankScore = score;
+                bestCandidate = { index: plan.pairs[pi].r, sim: cosineSim(unitVecs[u], resVecs[plan.pairs[pi].r]) };
+              }
+            }
+          }
+          var bestSim = bestCandidate ? bestCandidate.sim : 0;
+          var lexicalFloor = rep.meaning.units[u] ? rep.meaning.units[u].coverage : 0;
+          var cov = effectiveUnitCoverage(units[u].text, Math.max(0, bestSim, lexicalFloor), {
+            resumeText: resumeText, resumeNorm: resumeNorm, resumeTokens: resumeTokens,
+            sections: sections, groups: groups, jdKeywords: jdKeywords
+          });
+          cov = anchorGatedCoverage({ terms: units[u].anchors || [], hasOr: units[u].hasOr }, cov, resumeNorm, resumeTokens);
+          var status = cov >= 0.56 ? 'matched' : cov >= 0.40 ? 'partial' : 'missing';
+          var unitWeight = units[u].weight || 1;
+          acc += requirementCredit(status) * unitWeight;
+          weightSum += unitWeight;
+          details.push({
+            text: units[u].text,
+            status: status,
+            coverage: cov,
+            evidence: bestCandidate && bestCandidate.index >= 0 ? resumeUnits[bestCandidate.index].slice(0, 180) : '',
+            importance: units[u].importance,
+            kind: units[u].kind,
+            minYears: units[u].minYears,
+            degree: units[u].degree,
+            anchors: units[u].anchors,
+            hasOr: units[u].hasOr,
+            weight: unitWeight,
+            rerankScore: rerankScore
+          });
         }
-        var cov = effectiveUnitCoverage(units[u].text, Math.max(0, bestSim), {
-          resumeText: resumeText, resumeNorm: resumeNorm, resumeTokens: resumeTokens,
-          sections: sections, groups: groups, jdKeywords: jdKeywords
-        });
-        var status = cov >= 0.56 ? 'matched' : cov >= 0.40 ? 'partial' : 'missing';
-        acc += status === 'matched' ? 1 : status === 'partial' ? 0.5 : 0;
-        details.push({
-          text: units[u].text,
-          status: status,
-          coverage: cov,
-          evidence: bestIdx >= 0 ? resumeUnits[bestIdx].slice(0, 180) : ''
-        });
-      }
-      var reqCov = details.length ? acc / details.length : 0;
-      var docSim = cosineSim(jdVec, resumeVec);
-      var simNorm = clamp01((docSim - 0.12) / 0.5);
-      var meaningScore = Math.round(details.length ? 16 * reqCov + 4 * simNorm : 20 * simNorm);
+        var reqCov = weightSum ? acc / weightSum : 0;
+        var docSim = cosineSim(jdVec, resumeVec);
+        var simNorm = clamp01((docSim - 0.12) / 0.5);
+        var meaningScore = Math.round(details.length ? 16 * reqCov + 4 * simNorm : 20 * simNorm);
 
-      // Augment the lexical keyword ledger with the posting's own top phrases.
-      var existing = Object.create(null);
-      for (var e = 0; e < jdKeywords.length; e++) {
-        existing[normalize(jdKeywords[e].term)] = 1;
-        for (var ea = 0; ea < jdKeywords[e].aliases.length; ea++) existing[jdKeywords[e].aliases[ea]] = 1;
-      }
-      var augmented = jdKeywords.slice();
-      augmented.groups = jdKeywords.groups || [];
-      var added = [];
-      for (var p = 0; p < topPhrases.length; p++) {
-        var np = normalize(topPhrases[p]);
-        if (!np || overlapsFound(np, existing)) continue;
-        var inUnit = units.some(function (u) { return normalize(u.text).indexOf(np) !== -1; });
-        var kw = { term: topPhrases[p], aliases: [np], cat: 'phrase', kind: 'phrase', req: inUnit ? 'required' : 'nice', weight: inUnit ? 1.2 : 0.8 };
-        existing[np] = 1;
-        augmented.push(kw);
-        added.push(kw);
-      }
-      var km = matchKeywords(augmented, resumeNorm, resumeTokens);
-      var coreMissing = km.requiredMissing.filter(function (k) { return k.kind !== 'general' && k.kind !== 'phrase'; });
-      rep.keywords.matched = km.matched;
-      rep.keywords.missing = km.missing;
-      rep.keywords.requiredMissing = km.requiredMissing;
-      rep.keywords.coreMissing = coreMissing;
-      rep.keywords.coverage = km.coverage;
-      rep.keywords.totalTerms = km.totalTerms;
-      rep.meaning = {
-        score: meaningScore,
-        reqCov: reqCov,
-        units: details,
-        docSim: docSim,
-        simNorm: simNorm,
-        source: 'embeddings',
-        keyphrases: topPhrases
-      };
-      setSub(rep, 'keywords', km.coverage * 30,
-        km.matched.length + ' of ' + km.totalTerms + ' JD terms matched (' + Math.round(km.coverage * 100) + '% coverage, including semantic phrases)');
-      setSub(rep, 'meaning', meaningScore,
-        Math.round(reqCov * 100) + '% of ' + details.length + ' requirement sentences covered (semantic) · wording similarity ' + Math.round(simNorm * 100) + '%');
-      rep.suggestions = buildSuggestions(rep, meta);
-      rep.deep = {
-        available: true,
-        model: 'MiniLM-L6-v2',
-        phrases: topPhrases,
-        addedKeywords: added.map(function (k) { return k.term; }),
-        requirementUnits: details.length,
-        resumeUnits: resumeUnits.length
-      };
-      return finalizeRep(rep);
+        // Augment the lexical keyword ledger with the posting's own top phrases.
+        var existing = Object.create(null);
+        for (var e = 0; e < jdKeywords.length; e++) {
+          existing[normalize(jdKeywords[e].term)] = 1;
+          for (var ea = 0; ea < jdKeywords[e].aliases.length; ea++) existing[jdKeywords[e].aliases[ea]] = 1;
+        }
+        var augmented = jdKeywords.slice();
+        augmented.groups = jdKeywords.groups || [];
+        var added = [];
+        for (var p = 0; p < topPhrases.length; p++) {
+          var np = normalize(topPhrases[p]);
+          if (!np || overlapsFound(np, existing)) continue;
+          var inUnit = units.some(function (u) { return normalize(u.text).indexOf(np) !== -1; });
+          var kw = { term: topPhrases[p], aliases: [np], cat: 'phrase', kind: 'phrase', req: inUnit ? 'required' : 'nice', weight: inUnit ? 1.2 : 0.8 };
+          existing[np] = 1;
+          augmented.push(kw);
+          added.push(kw);
+        }
+        var km = matchKeywords(augmented, resumeNorm, resumeTokens);
+        var coreMissing = km.requiredMissing.filter(function (k) { return k.kind !== 'general' && k.kind !== 'phrase'; });
+        rep.keywords.matched = km.matched;
+        rep.keywords.missing = km.missing;
+        rep.keywords.requiredMissing = km.requiredMissing;
+        rep.keywords.coreMissing = coreMissing;
+        rep.keywords.requiredTotal = km.requiredTotal;
+        rep.keywords.requiredMatched = km.requiredMatched;
+        rep.keywords.niceTotal = km.niceTotal;
+        rep.keywords.niceMatched = km.niceMatched;
+        rep.keywords.coverage = km.coverage;
+        rep.keywords.totalTerms = km.totalTerms;
+        rep.meaning = {
+          score: meaningScore,
+          reqCov: reqCov,
+          units: details,
+          docSim: docSim,
+          simNorm: simNorm,
+          source: 'embeddings',
+          keyphrases: topPhrases
+        };
+        setSub(rep, 'keywords', km.coverage * 30,
+          km.matched.length + ' of ' + km.totalTerms + ' JD terms matched (' + Math.round(km.coverage * 100) + '% coverage, including semantic phrases)');
+        setSub(rep, 'meaning', meaningScore,
+          Math.round(reqCov * 100) + '% of ' + details.length + ' requirement sentences covered (semantic' + (plan.scores ? ' + cross-encoder' : '') + ') · wording similarity ' + Math.round(simNorm * 100) + '%');
+        rep.suggestions = buildSuggestions(rep, meta);
+        rep.deep = {
+          available: true,
+          model: plan.scores ? 'MiniLM-L6-v2 + ms-marco-MiniLM-L-6-v2' : 'MiniLM-L6-v2',
+          rerank: !!plan.scores,
+          phrases: topPhrases,
+          addedKeywords: added.map(function (k) { return k.term; }),
+          requirementUnits: details.length,
+          resumeUnits: resumeUnits.length
+        };
+        return finalizeRep(rep);
+      });
     }).catch(function (err) {
       rep.meaning.source = 'lexical';
       rep.deep = { available: false, reason: String(err && err.message || err) };
@@ -2479,6 +2772,112 @@
     return finalizeRep(rep);
   }
 
+  function computeShortlist(rep) {
+    rep = rep || {};
+    var kw = rep.keywords || {};
+    var exp = rep.experience || {};
+    var meaning = rep.meaning || {};
+    var confidence = (rep.confidence && rep.confidence.level) || 'high';
+    var missing = (kw.requiredMissing || []).filter(function (k) { return k.kind !== 'general'; });
+    var requiredTotal = Number(kw.requiredTotal) || 0;
+    var requiredMatched = Number(kw.requiredMatched) || 0;
+    var niceTotal = Number(kw.niceTotal) || 0;
+    var niceMatched = Number(kw.niceMatched) || 0;
+    var coverage = Number(meaning.reqCov) || 0;
+    var reasons = [];
+    var gates = [];
+
+    function reason(tone, text) { reasons.push({ tone: tone, text: text }); }
+    function gate(key, label, status, detail) { gates.push({ key: key, label: label, status: status, detail: detail }); }
+
+    var parseStatus = confidence === 'low' ? 'fail' : confidence === 'medium' ? 'warn' : 'pass';
+    gate('parse', 'Parse quality', parseStatus,
+      confidence === 'low' ? (rep.confidence.note || 'The file could not be read reliably.')
+        : confidence === 'medium' ? (rep.confidence.note || 'Some layout ambiguity was detected.')
+          : 'Resume text parsed cleanly.');
+    if (parseStatus === 'fail') reason('bad', 'The file parsed with low confidence — verify the extracted text before trusting this result.');
+    else if (parseStatus === 'warn') reason('warn', rep.confidence.note || 'The resume layout may affect parsing; check the extracted text.');
+
+    var mustStatus = !requiredTotal ? 'warn' : requiredMatched === requiredTotal ? 'pass'
+      : (missing.length > 2 || requiredMatched / requiredTotal < 0.8) ? 'fail' : 'warn';
+    gate('must_have', 'Required terms', mustStatus,
+      requiredTotal ? requiredMatched + ' of ' + requiredTotal + ' required terms have evidence.' : 'No required terms were detected in the posting.');
+    if (missing.length) {
+      var names = missing.slice(0, 6).map(function (k) { return k.term; }).join(', ');
+      reason(mustStatus === 'fail' ? 'bad' : 'warn',
+        missing.length + ' required term' + (missing.length > 1 ? 's have' : ' has') + ' no evidence: ' + names + (missing.length > 6 ? '…' : ''));
+    } else if (requiredTotal && requiredMatched === requiredTotal) {
+      reason('good', 'All ' + requiredTotal + ' required terms have evidence in the resume.');
+    } else if (requiredTotal) {
+      reason('warn', 'No core required term is missing; ' + (requiredTotal - requiredMatched) + ' general required term' + (requiredTotal - requiredMatched === 1 ? ' still lacks' : 's still lack') + ' evidence.');
+    }
+
+    var yearsFail = exp.requiredMin > 0 && exp.yearsOk === false;
+    var yearsStatus = exp.requiredMin > 0 ? (yearsFail ? 'fail' : 'pass') : 'pass';
+    gate('experience', 'Experience', yearsStatus,
+      exp.requiredMin > 0 ? 'Posting asks for ' + exp.requiredMin + (exp.requiredMax > exp.requiredMin ? '–' + exp.requiredMax : '+') + ' years; resume shows ' + exp.foundYears + '.' : 'No years requirement was detected.');
+    if (yearsFail) reason('bad', 'The resume shows ' + exp.foundYears + ' year(s) against ' + exp.requiredMin + '+ requested.');
+    else if (exp.requiredMin > 0) reason('good', 'Experience requirement is met (' + exp.foundYears + ' year(s) shown).');
+
+    var titleStatus = !exp.title || exp.titleMatch ? 'pass' : 'warn';
+    gate('title', 'Job title', titleStatus, exp.title ? 'Target title: ' + exp.title + '.' : 'No clear target title was detected.');
+    if (exp.title && !exp.titleMatch) reason('warn', 'The resume does not show the target title "' + exp.title + '".');
+
+    var coverageFail = !!(meaning.units && meaning.units.length && coverage < 0.4);
+    var coverageStatus = !meaning.units || !meaning.units.length ? 'pass' : coverage >= 0.6 ? 'pass' : coverage >= 0.4 ? 'warn' : 'fail';
+    gate('coverage', 'Requirement coverage', coverageStatus,
+      meaning.units && meaning.units.length ? Math.round(coverage * 100) + '% of ' + meaning.units.length + ' requirement sentences have evidence.' : 'No requirement sentences were detected.');
+    if (coverageStatus === 'fail') reason('bad', 'Only ' + Math.round(coverage * 100) + '% of requirement sentences are covered.');
+    else if (coverageStatus === 'warn') reason('warn', 'Requirement coverage is ' + Math.round(coverage * 100) + '% — review the partial matches.');
+    else if (meaning.units && meaning.units.length) reason('good', Math.round(coverage * 100) + '% of requirement sentences are covered.');
+
+    if (exp.title && exp.titleMatch) reason('good', 'Resume wording matches the target job title.');
+    if (niceTotal && niceMatched) reason('good', niceMatched + ' of ' + niceTotal + ' nice-to-have terms also have evidence.');
+    if (rep.stats && rep.stats.metrics >= 3) reason('good', rep.stats.metrics + ' quantified outcomes support the claims.');
+
+    var tier = 'hold';
+    var label = 'Do not shortlist yet';
+    var tone = 'bad';
+    var summary = 'Blocking gaps remain. Review the evidence before overriding this recommendation.';
+    if (confidence === 'low') {
+      tier = 'review';
+      label = 'Manual review';
+      tone = 'warn';
+      summary = 'The file itself parsed poorly. Correct the extraction before making a screening decision.';
+    } else if (rep.total >= 82 && !missing.length && !yearsFail && !coverageFail) {
+      tier = 'shortlist';
+      label = 'Shortlist';
+      tone = 'ok';
+      summary = 'Strong evidence for the must-have requirements. Review the quoted evidence before deciding.';
+    } else if (rep.total >= 65 && missing.length <= 2 && !yearsFail) {
+      tier = 'review';
+      label = 'Review';
+      tone = 'warn';
+      summary = 'Some gaps or ambiguity remain. Compare the evidence before deciding.';
+    }
+
+    var evidence = [];
+    var units = meaning.units || [];
+    for (var i = 0; i < units.length && evidence.length < 3; i++) {
+      if (units[i].status === 'matched' && units[i].evidence) {
+        evidence.push({ requirement: units[i].text, quote: units[i].evidence });
+      }
+    }
+
+    return {
+      tier: tier,
+      label: label,
+      tone: tone,
+      summary: summary,
+      humanReview: true,
+      mustHave: { matched: requiredMatched, total: requiredTotal },
+      niceToHave: { matched: niceMatched, total: niceTotal },
+      gates: gates,
+      reasons: reasons,
+      evidence: evidence
+    };
+  }
+
   function finalizeRep(rep) {
     var total = 0;
     for (var i = 0; i < rep.subs.length; i++) {
@@ -2501,6 +2900,7 @@
     rep.keywords.projectedTotal = Math.max(0, Math.min(100, rep.total + gain));
     if (rep.keywords) rep.keywords.similarity = rep.meaning ? rep.meaning.docSim : rep.keywords.similarity;
     if (rep.stats && rep.meaning) rep.stats.similarity = Math.round(rep.meaning.docSim * 100);
+    rep.shortlist = computeShortlist(rep);
     return rep;
   }
 
@@ -2597,6 +2997,37 @@
       }).join('')
       + '</div></div></div>';
 
+    if (rep.shortlist) {
+      var sl = rep.shortlist;
+      var slTone = sl.tone === 'ok' ? 'shortlist-ok' : sl.tone === 'warn' ? 'shortlist-warn' : 'shortlist-bad';
+      html += '<div class="shortlist ' + slTone + '">'
+        + '<div class="shortlist-head"><div><span class="shortlist-badge">' + esc(sl.label) + '</span>'
+        + '<h4>Screening recommendation</h4></div><span class="shortlist-review">Human review required</span></div>'
+        + '<p class="shortlist-summary">' + esc(sl.summary) + '</p>'
+        + '<div class="shortlist-counts">'
+        + '<span><b>' + sl.mustHave.matched + ' / ' + sl.mustHave.total + '</b> required terms with evidence</span>'
+        + '<span><b>' + sl.niceToHave.matched + ' / ' + sl.niceToHave.total + '</b> nice-to-have terms with evidence</span>'
+        + '<span><b>' + sl.evidence.length + '</b> quoted evidence item' + (sl.evidence.length === 1 ? '' : 's') + '</span>'
+        + '</div>'
+        + '<div class="shortlist-gates">'
+        + sl.gates.map(function (g) {
+          var gCls = g.status === 'pass' ? 'good' : g.status === 'warn' ? 'warn' : 'bad';
+          var gLabel = g.status === 'pass' ? 'Pass' : g.status === 'warn' ? 'Review' : 'Gap';
+          return '<span class="shortlist-gate ' + gCls + '" title="' + esc(g.detail) + '">' + esc(g.label) + ': ' + gLabel + '</span>';
+        }).join('')
+        + '</div>'
+        + '<div class="shortlist-reasons">'
+        + sl.reasons.slice(0, 6).map(function (r) {
+          return '<div class="shortlist-reason ' + esc(r.tone) + '"><span class="dot"></span><span>' + esc(r.text) + '</span></div>';
+        }).join('')
+        + '</div>'
+        + (sl.evidence.length ? '<div class="shortlist-evidence"><h5>Strongest evidence</h5>'
+          + sl.evidence.map(function (e) {
+            return '<div class="shortlist-evidence-row"><p>“' + esc(e.quote) + '”</p><span>Requirement: ' + esc(e.requirement) + '</span></div>';
+          }).join('') + '</div>' : '')
+        + '</div>';
+    }
+
     html += '<div class="kpi">'
       + '<div><b>' + Math.round(rep.keywords.coverage * 100) + '%</b><span>Keyword coverage</span></div>'
       + '<div><b>' + rep.keywords.missing.length + '</b><span>Missing terms</span></div>'
@@ -2632,7 +3063,7 @@
         + ' — lifting the overall score from <b>' + rep.total + '</b> to <b>' + rep.keywords.projectedTotal + '</b> (+' + rep.keywords.projectedGain + ').</div>';
     }
     if (rep.meaning && rep.meaning.units && rep.meaning.units.length) {
-      var unitSrc = rep.meaning.source === 'embeddings' ? 'semantic similarity' : 'word overlap';
+      var unitSrc = rep.meaning.source === 'embeddings' ? (rep.deep && rep.deep.rerank ? 'semantic similarity + cross-encoder' : 'semantic similarity') : 'word overlap';
       html += '<div class="block"><h4>Requirement coverage <span class="rule"></span>' + Math.round(rep.meaning.reqCov * 100) + '%</h4>'
         + '<p class="muted small" style="margin-bottom:8px">Each requirement sentence from the posting compared with your resume using ' + unitSrc + '.</p>'
         + '<div class="issues">';
@@ -2763,6 +3194,7 @@
       keywordSpans: keywordSpans,
       keyphraseCandidates: keyphraseCandidates,
       extractRequirementUnits: extractRequirementUnits,
+      extractJdRequirements: extractJdRequirements,
       extractResumeUnits: extractResumeUnits,
       buildMeaning: buildMeaning,
       matchKeywords: matchKeywords,
@@ -2914,7 +3346,7 @@
     paint(rep);
 
     if (elDeep && elDeep.checked) {
-      elHint.textContent = 'Running deep semantic analysis locally — first run loads the MiniLM model.';
+      elHint.textContent = 'Running deep semantic analysis locally — first run loads the MiniLM and cross-encoder models.';
       analyzeDeep(jdText, resumeText, meta, { baseRep: rep }).then(function (deepRep) {
         deepRep.fileName = state.fileName;
         state.report = deepRep;
@@ -2982,6 +3414,12 @@
     L.push('');
     L.push('SCORE: ' + rep.total + '/100  (grade ' + rep.grade + ')');
     L.push(rep.verdict);
+    if (rep.shortlist) {
+      L.push('RECOMMENDATION: ' + rep.shortlist.label + ' — ' + rep.shortlist.summary);
+      L.push('  Must-have evidence: ' + rep.shortlist.mustHave.matched + '/' + rep.shortlist.mustHave.total
+        + ' · Nice-to-have: ' + rep.shortlist.niceToHave.matched + '/' + rep.shortlist.niceToHave.total);
+      rep.shortlist.reasons.slice(0, 5).forEach(function (r) { L.push('  - ' + r.text); });
+    }
     L.push('');
     rep.subs.forEach(function (s) { L.push('  ' + s.label + ': ' + s.value + '/' + s.max); });
     L.push('');
