@@ -4,26 +4,26 @@ The checker is **offline by default** — nothing leaves the browser. An optiona
 embedding + cross-encoder pass upgrades accuracy when you ask for it. It is exposed
 as the global `window.ATS_AI`, defined before `app.js` runs. If it is absent (or the
 models cannot load), the synchronous offline engine is used instead and the report
-says so. The separate optional **AI screening** path is the only
-feature that can send text off-device, and only after an explicit redacted preview
-and per-run consent; it is documented below.
+says so. The separate **AI screening** path is the only
+feature that can send text off-device; it runs when the user clicks **Analyze resume**
+and sends only a redacted copy of the existing JD and resume. It is documented below.
 
-## Optional AI screening (separate, off by default)
+## AI screening (separate from the local semantic stack)
 
-The local semantic stack never sends text. A separate AI screening path lets a user
-request an AI match score, select/reject decision, and supporting review from a
-Perchance API (preferred when configured) or a FreeLLMAPI gateway:
+The local semantic stack never sends text. A separate AI screening path requests an
+AI match score, select/reject decision, and supporting review from a Perchance API
+(preferred when configured) or a FreeLLMAPI gateway:
 
-1. The user ticks **Optional AI screening (external AI)**. `privacy.js` exposes
+1. When the user clicks **Analyze resume**, `privacy.js` exposes
    `window.ATS_PRIVACY.redactBundle(jobDescription, resumeText)`, which replaces
    emails, phone numbers, URLs/domains, handles, and the likely top resume name with
-   `[EMAIL]`, `[PHONE]`, `[URL]`, `[HANDLE]`, and `[NAME]`, and displays both
-   redacted previews in read-only boxes. Skills, dates, metrics, and titles are kept.
-2. The consent checkbox is separate and is cleared on any JD/resume/file/toggle
-   change, along with the previous external result and any in-flight request.
-3. On **Get AI score & decision**, the browser posts only the redacted preview
-   and `consent: true` to same-origin `/api/analyze`. No external AI request is made
-   automatically.
+   `[EMAIL]`, `[PHONE]`, `[URL]`, `[HANDLE]`, and `[NAME]`. Skills, dates, metrics,
+   and titles are kept. There are no separate AI input boxes or preview panels: the
+   existing JD and resume fields are used.
+2. Any JD/resume/file change or Reset cancels an in-flight request and clears the
+   previous AI card. Clicking **Analyze resume** again starts a fresh request.
+3. The browser posts the redacted JD/resume and `consent: true` to same-origin
+   `/api/analyze`. No external AI request is made from offline `file://` mode.
 4. `api/analyze.js` (also routed by local `server.js`) enforces POST-only,
    same-origin requests, JSON body ≤ 128 KB, JD 20–12,000 chars, resume 40–16,000
    chars, and `consent === true`. It re-runs `privacy.js` defensively, applies a
@@ -54,7 +54,7 @@ Perchance API (preferred when configured) or a FreeLLMAPI gateway:
    plain-text model output falls back to a summary-only card. Malformed JSON is
    rejected. Output is HTML-escaped.
 
-Configuration (off by default; core app works without it):
+Configuration (optional; core app works without it):
 
 ```dotenv
 PERCHANCE_API_URL=https://your-perchance-api.example.com
@@ -76,9 +76,10 @@ PERCHANCE_TIMEOUT_MS=50000
   HTTPS; `localhost` URLs are rejected because serverless functions cannot reach the
   user's PC. Local `server.js` may use a local Perchance API
   (`http://127.0.0.1:8790`) or gateway (`http://127.0.0.1:3001/v1`).
-- The browser preview and server share `privacy.js`; redaction is **best-effort**
-  and can miss company names, addresses, unusual names, or other identifying text.
-  The UI warns users to review both previews before consenting.
+- The browser and server share `privacy.js`; redaction is **best-effort** and can
+  miss company names, addresses, unusual names, or other identifying text. The UI
+  notes under the Analyze button that a redacted copy is sent; users should remove
+  sensitive details from the source text before analyzing.
 - The AI result (score and select/reject decision) is shown as the primary screening
   output at the top of the results; the local deterministic analysis remains below
   for reference. AI scoring can be wrong, so the UI tells the recruiter to verify
@@ -185,8 +186,8 @@ window.ATS_AI.ocrPdf = async (pdf, opts) => {
 
 - The local semantic pass is **opt-in** in single mode (checkbox) and background/optional
   in bulk mode. Its privacy promise ("nothing leaves the browser") holds in all
-  local modes. Only the separate, explicit AI screening path sends redacted
-  text off-device after preview + consent.
+  local modes. Only the separate AI screening path sends a redacted copy of the
+  JD and resume off-device, and it does so when the user clicks Analyze resume.
 - `compromise` (bundled at `vendor/compromise.min.js`) is a *local* NLP library used
   for candidate-name extraction — it never makes a network call either.
 - The O*NET software taxonomy at `data/onet-skills.js` is embedded at build time; it
