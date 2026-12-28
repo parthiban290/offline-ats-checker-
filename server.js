@@ -10,6 +10,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const analyzeHandler = require('./api/analyze.js');
 
 const ROOT = __dirname;
 const HOST = '127.0.0.1';
@@ -33,6 +34,9 @@ function loadEnvFile() {
 }
 
 const FILE_ENV = loadEnvFile();
+Object.keys(FILE_ENV).forEach(function (key) {
+  if (process.env[key] === undefined) process.env[key] = FILE_ENV[key];
+});
 const ENV = Object.assign({}, FILE_ENV, process.env);
 
 const SMTP = {
@@ -254,6 +258,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/api/verify' && req.method === 'GET') return handleVerify(req, res);
   if (p === '/api/send' && req.method === 'POST') return handleSend(req, res);
+  if (p === '/api/analyze') return analyzeHandler(req, res);
   if (p === '/api/stop' && req.method === 'POST') return handleStop(req, res);
 
   return serveStatic(req, res);

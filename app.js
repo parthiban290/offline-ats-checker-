@@ -2974,7 +2974,7 @@
 
   function renderReport(rep, fileName) {
     var s = rep.stats;
-    var html = '';
+    var html = '<p class="report-kicker">Local ATS analysis</p>';
 
     html += '<div class="score-head">'
       + ringHtml(rep.total)
@@ -3221,7 +3221,7 @@
   }
 
   var $ = function (sel) { return document.querySelector(sel); };
-  var state = { file: null, extraction: null, report: null, fileName: '' };
+  var state = { file: null, extraction: null, report: null, fileName: '', aiBusy: false, aiSeq: 0, aiRequest: null };
 
   var elJd = $('#jd'), elResumeText = $('#resumeText'), elDrop = $('#drop'), elFileInput = $('#file');
   var elFileInfo = $('#fileInfo'), elFileName = $('#fileName'), elFileMeta = $('#fileMeta');
@@ -3229,6 +3229,11 @@
   var elDeep = $('#deepAnalysis');
   var elReport = $('#report'), elEmpty = $('#emptyState'), elJdCount = $('#jdCount');
   var elProgress = $('#progress'), elProgressBar = $('#progressBar');
+  var elExternalAi = $('#externalAi'), elAiPanel = $('#aiPanel'), elAiConsent = $('#aiConsent');
+  var elAiBtn = $('#btnAiReview'), elAiGateHint = $('#aiGateHint'), elAiStatus = $('#aiStatus');
+  var elAiJdPreview = $('#aiJdPreview'), elAiResumePreview = $('#aiResumePreview'), elAiRedactionSummary = $('#aiRedactionSummary');
+  var elAiReview = $('#aiReview'), elPrivacyPill = $('#privacyPill');
+  var AI_REQUEST_TIMEOUT_MS = 65000;
 
   function wordCount(s) { return (String(s).match(/\S+/g) || []).length; }
 
@@ -3240,6 +3245,277 @@
     else if (!jdOk) elHint.textContent = 'Paste the job description — keywords come from it.';
     else if (!resOk) elHint.textContent = 'Add a resume file, or paste the resume text.';
     else elHint.textContent = 'Ready when you are.';
+  }
+
+  function currentInputs() {
+    return {
+      jdText: elJd.value,
+      resumeText: state.extraction ? state.extraction.text : elResumeText.value
+    };
+  }
+
+  function inputsReadyForAi(jdText, resumeText) {
+    return wordCount(jdText) >= 12 && wordCount(resumeText) >= 40;
+  }
+
+  function pluralCount(n, singular, plural) {
+    return n + ' ' + (n === 1 ? singular : (plural || singular + 's'));
+  }
+
+  function formatRedactionCounts(counts) {
+    counts = counts || {};
+    var labels = [['email', 'email', 'emails'], ['phone', 'phone number', 'phone numbers'], ['url', 'URL', 'URLs'], ['handle', 'handle', 'handles'], ['name', 'name', 'names']];
+    var parts = [];
+    for (var i = 0; i < labels.length; i++) {
+      var n = counts[labels[i][0]] || 0;
+      if (n > 0) parts.push(pluralCount(n, labels[i][1], labels[i][2]));
+    }
+    if (!parts.length) return 'No contact details, links, handles, or top resume name were detected automatically — review both previews before sending.';
+    return 'Automatically replaced: ' + parts.join(' · ') + '.';
+  }
+
+  function setAiStatus(text, tone) {
+    if (!elAiStatus) return;
+    if (!text) {
+      elAiStatus.hidden = true;
+      elAiStatus.textContent = '';
+      elAiStatus.className = 'note ai-status';
+      return;
+    }
+    elAiStatus.hidden = false;
+    elAiStatus.textContent = text;
+    elAiStatus.className = 'note ai-status ' + (tone || '');
+  }
+
+  function updatePrivacyPill() {
+    if (!elPrivacyPill) return;
+    var active = !!(elExternalAi && elExternalAi.checked);
+    elPrivacyPill.textContent = active ? 'External AI opt-in · redacted preview' : 'Local by default · no upload';
+    elPrivacyPill.classList.toggle('warn', active);
+    elPrivacyPill.classList.toggle('ok', !active);
+  }
+
+  function clearAiReview() {
+    if (!elAiReview) return;
+    elAiReview.hidden = true;
+    elAiReview.innerHTML = '';
+    if (elReport.hidden) elEmpty.hidden = false;
+  }
+
+  function cancelAiRequest() {
+    if (state.aiRequest) {
+      try { state.aiRequest.controller.abort(); } catch (e) {}
+      state.aiRequest = null;
+    }
+    state.aiBusy = false;
+  }
+
+  function buildRedactedInputs() {
+    var privacy = global.ATS_PRIVACY;
+    var src = currentInputs();
+    if (!privacy || !inputsReadyForAi(src.jdText, src.resumeText)) return null;
+    return privacy.redactBundle(src.jdText, src.resumeText);
+  }
+
+  function updateAiPreview() {
+    if (!elAiPanel || elAiPanel.hidden) return buildRedactedInputs();
+    var bundle = buildRedactedInputs();
+    if (!bundle) {
+      elAiJdPreview.value = '';
+      elAiResumePreview.value = '';
+      elAiRedactionSummary.textContent = 'Add a job description and resume to build the redacted preview.';
+      return null;
+    }
+    elAiJdPreview.value = bundle.jobDescription;
+    elAiResumePreview.value = bundle.resumeText;
+    elAiRedactionSummary.textContent = formatRedactionCounts(bundle.counts);
+    return bundle;
+  }
+
+  function refreshExternalGate() {
+    if (!elExternalAi || !elAiPanel) return;
+    var active = elExternalAi.checked;
+    elAiPanel.hidden = !active;
+    if (!active) {
+      if (elAiBtn) elAiBtn.disabled = true;
+      updatePrivacyPill();
+      return;
+    }
+    updateAiPreview();
+    var src = currentInputs();
+    var readyInputs = inputsReadyForAi(src.jdText, src.resumeText);
+    var canSend = false;
+    var hint = '';
+    if (location.protocol === 'file:') {
+      hint = 'AI screening works from a hosted URL or http://127.0.0.1:8787 — not from a file:// page.';
+    } else if (!global.ATS_PRIVACY) {
+      hint = 'Privacy redaction script failed to load, so external AI screening is disabled.';
+    } else if (!readyInputs) {
+      hint = 'Add a job description and resume to build the redacted preview.';
+    } else if (!elAiConsent.checked) {
+      hint = 'Review the preview above, then tick the consent box to enable the button.';
+    } else if (state.aiBusy) {
+      hint = 'Sending only the redacted preview to the configured external AI endpoint…';
+    } else {
+      hint = 'Ready. Only the redacted preview above will be sent.';
+      canSend = true;
+    }
+    if (elAiGateHint) elAiGateHint.textContent = hint;
+    if (elAiBtn) {
+      elAiBtn.disabled = !(canSend && !state.aiBusy);
+      elAiBtn.textContent = state.aiBusy ? 'Getting AI score & decision…' : 'Get AI score & decision';
+    }
+    updatePrivacyPill();
+  }
+
+  function resetAiForInputChange() {
+    cancelAiRequest();
+    if (elAiConsent) elAiConsent.checked = false;
+    setAiStatus('', '');
+    clearAiReview();
+    refreshExternalGate();
+  }
+
+  function aiBulletList(items, emptyText) {
+    if (!items || !items.length) return '<p class="muted small">' + esc(emptyText) + '</p>';
+    return '<ul class="ai-bullets">' + items.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>';
+  }
+
+  function renderAiReview(data) {
+    var r = (data && data.review) || {};
+    var matched = Array.isArray(r.matched_requirements) ? r.matched_requirements : [];
+    var missing = Array.isArray(r.missing_requirements) ? r.missing_requirements : [];
+    var strengths = Array.isArray(r.strengths) ? r.strengths : [];
+    var concerns = Array.isArray(r.concerns) ? r.concerns : [];
+    var edits = Array.isArray(r.suggested_edits) ? r.suggested_edits : [];
+    var score = (typeof r.score === 'number' && isFinite(r.score)) ? Math.max(0, Math.min(100, Math.round(r.score))) : null;
+    var decision = r.decision === 'select' ? 'select' : r.decision === 'reject' ? 'reject' : '';
+    var hasDecision = score !== null || decision;
+    var meta = [];
+    if (data && data.model) meta.push('Model: ' + data.model);
+    if (data && data.routedVia) meta.push('Routed via: ' + data.routedVia);
+    var html = '<div class="ai-review" data-ai-review="1" data-ai-decision="' + esc(decision) + '">'
+      + '<div class="ai-review-head"><div><span class="ai-badge">AI screening result</span><h3>' + (hasDecision ? 'AI match score &amp; decision' : 'AI screening') + '</h3></div>'
+      + '<span class="muted tiny">' + esc(meta.join(' · ') || 'AI-generated result') + '</span></div>';
+    if (hasDecision) {
+      html += '<div class="ai-decision ' + (decision || 'neutral') + '">';
+      if (score !== null) {
+        html += '<div class="ai-score-box"><span class="ai-score-label">AI score</span>'
+          + '<span class="ai-score-num">' + score + '</span><span class="ai-score-den">/ 100</span></div>';
+      }
+      if (decision) {
+        html += '<div class="ai-verdict-box"><span class="ai-verdict-badge">' + (decision === 'select' ? 'SELECT' : 'REJECT') + '</span>'
+          + '<span class="ai-verdict-text">' + (decision === 'select'
+            ? 'AI recommends selecting this candidate for the role.'
+            : 'AI recommends rejecting this candidate for the role.') + '</span></div>';
+      }
+      html += '</div>';
+    }
+    if (r.summary) html += '<p class="ai-review-summary">' + esc(r.summary) + '</p>';
+
+    html += '<div class="ai-review-grid"><div class="ai-col"><h4>Matched requirements <span class="rule"></span>' + matched.length + '</h4>';
+    if (matched.length) {
+      html += matched.map(function (m) {
+        return '<div class="ai-item match"><h5>' + esc(m.requirement || 'Matched requirement') + '</h5>'
+          + (m.evidence ? '<p>' + esc(m.evidence) + '</p>' : '') + '</div>';
+      }).join('');
+    } else {
+      html += '<p class="muted small">No matched requirements returned.</p>';
+    }
+    html += '</div><div class="ai-col"><h4>Missing requirements <span class="rule"></span>' + missing.length + '</h4>';
+    if (missing.length) {
+      html += missing.map(function (m) {
+        return '<div class="ai-item gap"><h5>' + esc(m.requirement || 'Missing requirement') + '</h5>'
+          + (m.why ? '<p>' + esc(m.why) + '</p>' : '') + '</div>';
+      }).join('');
+    } else {
+      html += '<p class="muted small">No missing requirements returned.</p>';
+    }
+    html += '</div></div>';
+
+    html += '<div class="ai-review-grid" style="margin-top:12px"><div class="ai-col"><h4>Strengths <span class="rule"></span></h4>'
+      + aiBulletList(strengths, 'No strengths returned.') + '</div>'
+      + '<div class="ai-col"><h4>Concerns <span class="rule"></span></h4>'
+      + aiBulletList(concerns, 'No concerns returned.') + '</div></div>';
+
+    html += '<div class="ai-col" style="margin-top:12px"><h4>Suggested edits <span class="rule"></span>' + edits.length + '</h4>';
+    if (edits.length) {
+      html += '<div class="issues">' + edits.map(function (e) {
+        return '<div class="issue low"><span class="dot"></span><div><h5>' + esc(e.issue || 'Suggested edit') + '</h5>'
+          + (e.suggestion ? '<p>' + esc(e.suggestion) + '</p>' : '') + '</div></div>';
+      }).join('') + '</div>';
+    } else {
+      html += '<p class="muted small">No suggested edits returned.</p>';
+    }
+    html += '</div>';
+    html += '<p class="ai-review-foot">AI-generated scoring and recommendations can be wrong — verify every claim and quoted evidence before making a hiring decision. Only the redacted preview was sent. The local ATS analysis below is shown for reference.</p></div>';
+    return html;
+  }
+
+  function requestExternalAiReview() {
+    if (state.aiBusy) return;
+    if (!elExternalAi || !elExternalAi.checked || !elAiConsent.checked) return;
+    if (location.protocol === 'file:' || !global.ATS_PRIVACY) { refreshExternalGate(); return; }
+    var bundle = updateAiPreview();
+    if (!bundle) { refreshExternalGate(); return; }
+    clearAiReview();
+    setAiStatus('Sending the redacted preview to the configured external AI endpoint…', 'pending');
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var id = ++state.aiSeq;
+    state.aiRequest = { id: id, controller: controller };
+    state.aiBusy = true;
+    refreshExternalGate();
+    var timeoutId = setTimeout(function () { if (controller) controller.abort(); }, AI_REQUEST_TIMEOUT_MS);
+    function isCurrent() { return !!(state.aiRequest && state.aiRequest.id === id); }
+
+    fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jobDescription: bundle.jobDescription,
+        resumeText: bundle.resumeText,
+        consent: true
+      }),
+      signal: controller ? controller.signal : undefined
+    }).then(function (res) {
+      return res.json().catch(function () { return null; }).then(function (body) {
+        if (!res.ok) {
+          var err = new Error((body && body.error) || ('AI screening failed (HTTP ' + res.status + ').'));
+          err.code = body && body.code;
+          throw err;
+        }
+        if (!body || !body.review) throw new Error('AI screening returned an unexpected response.');
+        return body;
+      });
+    }).then(function (data) {
+      if (!isCurrent()) return;
+      elAiReview.innerHTML = renderAiReview(data);
+      elAiReview.hidden = false;
+      elEmpty.hidden = true;
+      var review = (data && data.review) || {};
+      var decision = review.decision === 'select' ? 'select' : review.decision === 'reject' ? 'reject' : '';
+      var score = (typeof review.score === 'number' && isFinite(review.score)) ? Math.round(review.score) : null;
+      var decisionSelect = elReport ? elReport.querySelector('#singleDecision') : null;
+      if (decisionSelect && decision) decisionSelect.value = decision;
+      var bits = [];
+      if (score !== null) bits.push('AI score ' + score + '/100');
+      if (decision) bits.push('decision: ' + (decision === 'select' ? 'Select' : 'Reject'));
+      setAiStatus(bits.length ? 'AI screening result received — ' + bits.join(' · ') + '.' : 'AI screening result received.', 'ok');
+    }).catch(function (err) {
+      if (!isCurrent()) return;
+      if (err && err.name === 'AbortError') {
+        setAiStatus('AI screening timed out or was cancelled. Check the configured external AI endpoint and try again.', 'error');
+      } else {
+        setAiStatus((err && err.message) || 'AI screening failed.', 'error');
+      }
+    }).then(function () {
+      clearTimeout(timeoutId);
+      if (isCurrent()) {
+        state.aiBusy = false;
+        state.aiRequest = null;
+        refreshExternalGate();
+      }
+    });
   }
 
   function setBusy(busy, p) {
@@ -3258,6 +3534,7 @@
     elFileInfo.hidden = false;
     setBusy(true, 0.05);
     elHint.textContent = 'Reading ' + file.name + '…';
+    resetAiForInputChange();
 
     extractFile(file, function (p) { setBusy(true, p); })
       .then(function (res) {
@@ -3272,12 +3549,14 @@
           elFileMeta.textContent += ' — almost no text could be read.';
         }
         refreshGate();
+        resetAiForInputChange();
       })
       .catch(function (err) {
         state.extraction = null;
         elFileMeta.textContent = 'Could not read this file.';
         elHint.textContent = err.message || String(err);
         refreshGate();
+        resetAiForInputChange();
       })
       .then(function () { setBusy(false); });
   }
@@ -3311,16 +3590,36 @@
     state.file = null; state.extraction = null; state.fileName = '';
     elFileInfo.hidden = true; elFileInput.value = '';
     refreshGate();
+    resetAiForInputChange();
   });
 
   elJd.addEventListener('input', function () {
     elJdCount.textContent = wordCount(elJd.value) + ' words';
     refreshGate();
+    resetAiForInputChange();
   });
   elResumeText.addEventListener('input', function () {
     state.extraction = null;
     refreshGate();
+    resetAiForInputChange();
   });
+
+  if (elExternalAi) {
+    elExternalAi.addEventListener('change', function () {
+      elAiConsent.checked = false;
+      cancelAiRequest();
+      setAiStatus('', '');
+      clearAiReview();
+      if (!elExternalAi.checked) {
+        elAiJdPreview.value = '';
+        elAiResumePreview.value = '';
+        elAiRedactionSummary.textContent = '—';
+      }
+      refreshExternalGate();
+    });
+    elAiConsent.addEventListener('change', refreshExternalGate);
+    elAiBtn.addEventListener('click', requestExternalAiReview);
+  }
 
   elAnalyze.addEventListener('click', function () {
     var jdText = elJd.value;
@@ -3475,6 +3774,16 @@
   $('#btnReset').addEventListener('click', function () {
     // One Reset button in the top-right: it clears whichever page is showing.
     if (!$('#view-bulk').hidden && global.ATS_BULK && global.ATS_BULK.reset) { global.ATS_BULK.reset(); return; }
+    if (elExternalAi) elExternalAi.checked = false;
+    if (elAiConsent) elAiConsent.checked = false;
+    cancelAiRequest();
+    setAiStatus('', '');
+    clearAiReview();
+    if (elAiJdPreview) {
+      elAiJdPreview.value = '';
+      elAiResumePreview.value = '';
+      elAiRedactionSummary.textContent = '—';
+    }
     elJd.value = ''; elResumeText.value = '';
     elJdCount.textContent = '0 words';
     $('#btnClearFile').click();
@@ -3482,6 +3791,7 @@
     elReport.hidden = true; elEmpty.hidden = false;
     elFileInfo.hidden = true;
     refreshGate();
+    refreshExternalGate();
   });
 
   // ---- top-level view switch (single / bulk) ----
@@ -3511,5 +3821,6 @@
   });
 
   refreshGate();
+  refreshExternalGate();
 
 })(typeof window !== 'undefined' ? window : globalThis);
