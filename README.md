@@ -1,13 +1,13 @@
 # ATS Resume Checker — Office Use (100% free)
 
-Screen resumes against a job description without uploading anything by default. Local scoring and semantic analysis run in the browser; there are no accounts and no cloud storage. Optional AI screening (external AI) is **off by default** and sends only a redacted preview, and only after you inspect it and give per-run consent.
+Screen resumes against a job description without uploading anything by default. Local scoring and semantic analysis run in the browser; there are no accounts and no cloud storage. Optional AI screening runs automatically when you click **Analyze resume** and sends only a redacted copy of the existing JD and resume to your configured external AI endpoint.
 
 ## What it does
 
 - **Single check:** paste a job description + one resume (PDF/DOCX/TXT) → score out of 100 with grade, missing/matched keywords, section & format warnings, and exactly what an ATS extracts.
 - **Screening recommendation:** an evidence-backed **Shortlist / Review / Do not shortlist yet** result with must-have gates and quoted resume lines. It always requires human review — no automatic rejection.
 - **Deep semantic analysis:** tick the box to run MiniLM embeddings plus a small ms-marco cross-encoder locally — KeyBERT-style keyphrases, structured requirement parsing, and sentence-by-sentence evidence reranking catch paraphrases a keyword check misses. Optional and slower; works over `localhost`/hosted URLs (not `file://`).
-- **Optional AI screening (off by default):** tick the external AI box, inspect the automatically redacted JD and resume previews, then give separate per-run consent before redacted text is sent to your configured external AI endpoint (a Perchance API or a FreeLLMAPI gateway). The AI returns a match score (0–100), a **SELECT / REJECT** decision, and supporting reasons at the top of the results; the local ATS analysis stays below for reference. AI output can be wrong, so verify the evidence before deciding. Setup is optional; the core app works without it.
+- **Optional AI screening:** click **Analyze resume** with the JD and resume already entered. The app automatically sends a redacted copy of those inputs to your configured external AI endpoint (a Perchance API or a FreeLLMAPI gateway) and shows an AI match score (0–100), a **SELECT / REJECT** decision, and supporting reasons above the local results. The local ATS analysis stays below for reference. AI output can be wrong, so verify the evidence before deciding. Setup is optional; the core app works without it.
 - **Bulk screen:** drop a ZIP of many resumes → each is scored and sorted into **Selected** (above cut-off) / **Rejected** lanes. Move cards manually or drag them between lanes. Adjust the cut-off slider; non-manual candidates re-sort live. A quick semantic pass refines scores automatically, and a **Deep semantic pass** button runs the full analysis on demand.
 - **Outcome emails:** generate one ready-to-send `.eml` per candidate (`selected/` / `rejected/`) plus a `queue.csv` — zero setup. Or connect your office SMTP and send them all from inside the app.
 - **Export:** shortlist CSV.
@@ -82,7 +82,7 @@ Or run separately:
 
 ### Optional — AI screening (Perchance API or FreeLLMAPI)
 
-Core checking stays local and this feature is **off by default**. `/api/analyze` supports two providers: **Perchance API** is used when `PERCHANCE_API_URL`/`PERCHANCE_API_KEY` are set; otherwise **FreeLLMAPI** is used as the fallback. Neither is required for the core app.
+Core checking stays local. AI screening is optional setup: when an endpoint is configured, clicking **Analyze resume** in **Single check** automatically requests an AI score and select/reject decision for the JD and resume already entered (no extra input boxes). `/api/analyze` supports two providers: **Perchance API** is used when `PERCHANCE_API_URL`/`PERCHANCE_API_KEY` are set; otherwise **FreeLLMAPI** is used as the fallback. Neither is required for the core app.
 
 **Option A — Perchance API (preferred when configured):**
 
@@ -115,9 +115,9 @@ FREELLMAPI_TIMEOUT_MS=50000
 - **Vercel cannot reach `localhost`.** A gateway running on your office PC is not reachable from Vercel; use a publicly reachable HTTPS gateway URL.
 - `FREELLMAPI_MODEL` is optional (`auto` by default). `FREELLMAPI_TIMEOUT_MS` is optional, clamped to 1000–55000 ms.
 
-3. Open the app over `http://127.0.0.1:8787/` or your hosted URL. In **Single check**, add the JD and resume, tick **Optional AI screening (external AI)**, review both redacted previews, tick the consent box, then click **Get AI score & decision**.
+3. Open the app over `http://127.0.0.1:8787/` or your hosted URL. In **Single check**, add the JD and resume, then click **Analyze resume**. The local report appears immediately and the AI score/decision card loads above it (usually 10–25 seconds). No extra AI input boxes or consent step are needed.
 
-**What is redacted:** emails, phone numbers, URLs/domains, handles, and the likely top resume name are replaced with bracketed placeholders before preview and again on the server before forwarding. Redaction is best-effort: company names, addresses, unusual names, and other identifying details can remain. Inspect both previews and remove sensitive details from your source text before consenting, or leave the feature off. Only the same-origin browser UI can call `/api/analyze`; requests are not logged by the app, but your configured endpoint (the Perchance API — which in turn sends it to the Perchance AI generator — or your FreeLLMAPI gateway/provider) receives the redacted text. The server applies a best-effort limit of 12 external AI requests per 10 minutes per IP. The AI result provides the headline AI score and SELECT/REJECT recommendation; the local ATS analysis below remains available for reference and detail.
+**What is redacted:** emails, phone numbers, URLs/domains, handles, and the likely top resume name are replaced with bracketed placeholders in the browser and again on the server before forwarding. Redaction is best-effort: company names, addresses, unusual names, and other identifying details can remain, so remove sensitive details from your source text before clicking **Analyze resume**. Only the same-origin browser UI can call `/api/analyze`; requests are not logged by the app, but your configured endpoint (the Perchance API — which in turn sends it to the Perchance AI generator — or your FreeLLMAPI gateway/provider) receives the redacted text. The server applies a best-effort limit of 12 external AI requests per 10 minutes per IP. The AI result provides the headline AI score and SELECT/REJECT recommendation; the local ATS analysis below remains available for reference and detail. Offline `file://` mode and deployments without `PERCHANCE_*`/`FREELLMAPI_*` variables do not send anything to an external AI endpoint.
 
 ---
 
@@ -162,7 +162,7 @@ These are saved automatically in your browser (localStorage) and persist across 
 
 ## Deploy to Vercel (share one URL with HR)
 
-The app is a static site plus three serverless functions (`api/status`, `api/send`, `api/analyze`). Once hosted, HR just opens the URL — no install, no `.bat`, no Smart App Control errors, and resume ZIPs are still parsed **in the browser** (nothing is uploaded to a server). External AI screening remains off by default and requires the optional `PERCHANCE_*` or `FREELLMAPI_*` variables below.
+The app is a static site plus three serverless functions (`api/status`, `api/send`, `api/analyze`). Once hosted, HR just opens the URL — no install, no `.bat`, no Smart App Control errors, and resume ZIPs are still parsed **in the browser** (nothing is uploaded to a server). External AI screening runs automatically on **Analyze resume** in Single check only when the optional `PERCHANCE_*` or `FREELLMAPI_*` variables below are configured; offline `file://` mode stays local.
 
 ### 1. Deploy
 
@@ -209,7 +209,7 @@ SMTP_FROM   = HR Team <hr@yourcompany.com>
 
 Optional: `DRY_RUN=true` to rehearse (nothing actually sent). Set `DRY_RUN=false` when ready.
 
-**Optional AI screening (off by default) — Perchance API (preferred when set):**
+**Optional AI screening — Perchance API (preferred when set):**
 ```
 PERCHANCE_API_URL    = https://your-perchance-api.example.com
 PERCHANCE_API_KEY    = your-perchance-api-key
@@ -251,7 +251,7 @@ Edit `index.html` title/header, then in the app click **Edit email templates** t
 - ✅ Deep semantic analysis over `http://127.0.0.1:8787` or a hosted URL (uses the vendored MiniLM + ms-marco cross-encoder models; `file://` falls back to offline scoring)
 - ✅ `.eml` email draft export (open in Outlook/Mail/Gmail drafts)
 - ✅ CSV export
-- External AI screening: optional and off by default; requires the `PERCHANCE_*` environment variables (or the `FREELLMAPI_*` fallback) documented above
+- External AI screening: optional setup; runs automatically on **Analyze resume** in Single check when the `PERCHANCE_*` environment variables (or the `FREELLMAPI_*` fallback) documented above are configured
 - ❌ Real email sending via SMTP (needs `.env` + `start-email-server.bat`)
 
 ---
@@ -266,7 +266,7 @@ PDF (selectable text — scanned PDFs are flagged), DOCX, TXT/MD. Legacy `.doc`,
 
 By default, everything runs in this browser tab. Resume/JD parsing, scoring, bulk screening, and the local MiniLM/ms-marco semantic pass happen in the browser. In local mode, the only network activity is the optional local mail server (`127.0.0.1:8787`) when you choose to send email.
 
-**External AI screening is the only feature that can send resume/JD text off your device, and it is off by default.** You must tick the external AI box, inspect the redacted previews, and tick a separate per-run consent box before the browser posts the redacted text to `/api/analyze`. The server re-redacts the inputs before forwarding them to your configured endpoint (the Perchance API, which passes it to the Perchance AI generator, or your FreeLLMAPI gateway). Redaction is best-effort and may miss company names, addresses, unusual names, or other identifying details, so review the previews before consenting. AI output (score, select/reject decision, and reasons) can be wrong, is subject to your endpoint/provider's privacy terms, and should be checked against the quoted evidence before a hiring decision; the local analysis is shown below for reference. The app does not log these requests.
+**External AI screening is the only feature that can send resume/JD text off your device.** When an AI endpoint is configured, clicking **Analyze resume** in **Single check** automatically builds a redacted copy of the JD and resume already entered and posts it to `/api/analyze`; there are no separate AI input boxes or consent checkbox. The server re-redacts the inputs before forwarding them to your configured endpoint (the Perchance API, which passes it to the Perchance AI generator, or your FreeLLMAPI gateway). Redaction is best-effort and may miss company names, addresses, unusual names, or other identifying details, so remove sensitive details from your source text before analyzing. Offline `file://` mode and deployments without an AI endpoint configured do not forward text to an external AI. AI output (score, select/reject decision, and reasons) can be wrong, is subject to your endpoint/provider's privacy terms, and should be checked against the quoted evidence before a hiring decision; the local analysis is shown below for reference. The app does not log these requests.
 
 ---
 
@@ -294,9 +294,9 @@ node tools/build-onet-skills.mjs "path/to/db_31_0_text/Software Skills.txt"
 |------|---------|
 | `index.html` | Single-page UI |
 | `app.css` | Styling |
-| `app.js` | Scoring engine + single-check UI + local semantic pass + external AI opt-in UI |
+| `app.js` | Scoring engine + single-check UI + local semantic pass + automatic AI score/decision card |
 | `bulk.js` | Bulk ZIP screening, lanes, manual override, emails, quick/deep semantic passes |
-| `privacy.js` | Best-effort contact/name redaction shared by browser previews and `/api/analyze` |
+| `privacy.js` | Best-effort contact/name redaction shared by the browser and `/api/analyze` |
 | `api/analyze.js` | Same-origin serverless proxy for optional external AI screening (Perchance API or FreeLLMAPI) |
 | `server.js` | Local mail bridge + static server + local `/api/analyze` route (`127.0.0.1:8787`) |
 | `start-email-server.bat` | Starts mail server + installs nodemailer once |
