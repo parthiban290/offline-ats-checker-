@@ -4,7 +4,91 @@ The checker is **offline by default** — nothing leaves the browser. An optiona
 embedding + cross-encoder pass upgrades accuracy when you ask for it. It is exposed
 as the global `window.ATS_AI`, defined before `app.js` runs. If it is absent (or the
 models cannot load), the synchronous offline engine is used instead and the report
-says so.
+says so. The separate optional **AI screening** path is the only
+feature that can send text off-device, and only after an explicit redacted preview
+and per-run consent; it is documented below.
+
+## Optional AI screening (separate, off by default)
+
+The local semantic stack never sends text. A separate AI screening path lets a user
+request an AI match score, select/reject decision, and supporting review from a
+Perchance API (preferred when configured) or a FreeLLMAPI gateway:
+
+1. The user ticks **Optional AI screening (external AI)**. `privacy.js` exposes
+   `window.ATS_PRIVACY.redactBundle(jobDescription, resumeText)`, which replaces
+   emails, phone numbers, URLs/domains, handles, and the likely top resume name with
+   `[EMAIL]`, `[PHONE]`, `[URL]`, `[HANDLE]`, and `[NAME]`, and displays both
+   redacted previews in read-only boxes. Skills, dates, metrics, and titles are kept.
+2. The consent checkbox is separate and is cleared on any JD/resume/file/toggle
+   change, along with the previous external result and any in-flight request.
+3. On **Get AI score & decision**, the browser posts only the redacted preview
+   and `consent: true` to same-origin `/api/analyze`. No external AI request is made
+   automatically.
+4. `api/analyze.js` (also routed by local `server.js`) enforces POST-only,
+   same-origin requests, JSON body ≤ 128 KB, JD 20–12,000 chars, resume 40–16,000
+   chars, and `consent === true`. It re-runs `privacy.js` defensively, applies a
+   best-effort in-memory limit of 12 requests per 10 minutes per IP, and only then
+   forwards the redacted bundle to the configured provider.
+5. Provider selection: when `PERCHANCE_API_URL` or `PERCHANCE_API_KEY` is set,
+   Perchance is used. The handler POSTs `.../v1/generate` with
+   `Authorization: Bearer <PERCHANCE_API_KEY>` and `{"prompt": ...}`; the prompt is
+   `SYSTEM_PROMPT` followed by the redacted JD and resume between explicit
+   untrusted-data markers, capped at 36,000 chars (`AI_PROMPT_TOO_LONG`). It expects
+   `{"ok": true, "text": "..."}` and parses `text` as the review JSON. Otherwise it
+   calls FreeLLMAPI: OpenAI-compatible POST `.../chat/completions` with `model`
+   (from `FREELLMAPI_MODEL`, default `auto`), `temperature: 0.2`, `max_tokens: 1600`,
+   `stream: false`, and the same system prompt. In both cases the key is sent only
+   as a Bearer header, and the upstream timeout defaults to 50 s
+   (`PERCHANCE_TIMEOUT_MS` or `FREELLMAPI_TIMEOUT_MS`, clamped to 1–55 s); Vercel
+   function `maxDuration` is 60 s.
+6. The normalized AI result adds `#aiReview` above the local report: `score`
+   (0–100 or `null`), `decision` (`"select"`, `"reject"`, or `""`), `summary`,
+   `matched_requirements`, `missing_requirements`, `strengths`, `concerns`,
+   `suggested_edits`, plus optional `model`/`routedVia`. The system prompt asks for
+   both a 0–100 score and a select/reject decision (select when core must-haves and
+   required years are evidenced, normally score 70+). If the model returns a score
+   without a decision, the handler derives `select` at 70+ and `reject` otherwise.
+   The UI shows the AI score and SELECT/REJECT badge at the top of the results,
+   syncs the email Outcome dropdown, and keeps the local ATS analysis below for
+   reference. JSON is extracted even when wrapped in prose or Markdown fences;
+   plain-text model output falls back to a summary-only card. Malformed JSON is
+   rejected. Output is HTML-escaped.
+
+Configuration (off by default; core app works without it):
+
+```dotenv
+PERCHANCE_API_URL=https://your-perchance-api.example.com
+PERCHANCE_API_KEY=...
+PERCHANCE_TIMEOUT_MS=50000
+
+# Fallback provider when Perchance is not configured:
+# FREELLMAPI_API_KEY=freellmapi-...
+# FREELLMAPI_BASE_URL=https://your-public-gateway.example.com/v1
+# FREELLMAPI_MODEL=auto
+# FREELLMAPI_TIMEOUT_MS=50000
+```
+
+- `PERCHANCE_API_KEY` must be ASCII and at least 16 characters; it is the Bearer key
+  configured in the Perchance API's `.env`. Invalid keys are not echoed.
+- `FREELLMAPI_API_KEY` must be ASCII and start with `freellmapi-`; provider keys are
+  configured inside FreeLLMAPI, not in this app.
+- On Vercel, `PERCHANCE_API_URL` and `FREELLMAPI_BASE_URL` must be publicly reachable
+  HTTPS; `localhost` URLs are rejected because serverless functions cannot reach the
+  user's PC. Local `server.js` may use a local Perchance API
+  (`http://127.0.0.1:8790`) or gateway (`http://127.0.0.1:3001/v1`).
+- The browser preview and server share `privacy.js`; redaction is **best-effort**
+  and can miss company names, addresses, unusual names, or other identifying text.
+  The UI warns users to review both previews before consenting.
+- The AI result (score and select/reject decision) is shown as the primary screening
+  output at the top of the results; the local deterministic analysis remains below
+  for reference. AI scoring can be wrong, so the UI tells the recruiter to verify
+  the evidence before making a hiring decision. The handler does not log request
+  text or keys; the configured endpoint/provider (Perchance API or FreeLLMAPI
+  gateway) still receives the redacted text.
+- Failures return safe codes/messages such as `AI_NOT_CONFIGURED`,
+  `CONSENT_REQUIRED`, `JD_TOO_LONG`, `RESUME_TOO_LONG`, `CROSS_ORIGIN`,
+  `AI_RATE_LIMITED`, `AI_AUTH_FAILED`, `AI_UPSTREAM`, `AI_BAD_RESPONSE`,
+  `AI_BAD_JSON`, `AI_TIMEOUT`, and `AI_UNREACHABLE` without exposing credentials.
 
 ## When the deep pass is available
 
@@ -99,9 +183,10 @@ window.ATS_AI.ocrPdf = async (pdf, opts) => {
 
 ## Notes
 
-- The semantic pass is **opt-in** in single mode (checkbox) and background/optional
-  in bulk mode. The privacy promise ("nothing leaves the browser") holds in all
-  modes.
+- The local semantic pass is **opt-in** in single mode (checkbox) and background/optional
+  in bulk mode. Its privacy promise ("nothing leaves the browser") holds in all
+  local modes. Only the separate, explicit AI screening path sends redacted
+  text off-device after preview + consent.
 - `compromise` (bundled at `vendor/compromise.min.js`) is a *local* NLP library used
   for candidate-name extraction — it never makes a network call either.
 - The O*NET software taxonomy at `data/onet-skills.js` is embedded at build time; it

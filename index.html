@@ -16,7 +16,7 @@
     <span>ATS Resume Checker</span>
   </div>
   <div class="topbar-actions">
-    <span class="pill ok">Resume text stays private · no upload</span>
+    <span class="pill ok" id="privacyPill">Local by default · no upload</span>
     <button class="ghost" id="btnReset" type="button" title="Reset this page">Reset</button>
   </div>
 </header>
@@ -46,7 +46,7 @@
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5-5 5 5"/><path d="M12 5v12"/>
       </svg>
       <p><strong>Drop a resume here</strong> or click to choose a file</p>
-      <p class="muted small">Parsing happens inside this browser tab. Nothing leaves this computer.</p>
+      <p class="muted small">Parsing happens inside this browser tab. Text leaves this computer only if you opt in to external AI screening below.</p>
       <input id="file" type="file" accept=".pdf,.docx,.txt,.md,text/plain,application/pdf" hidden>
     </div>
 
@@ -71,6 +71,32 @@
       <input type="checkbox" id="deepAnalysis">
       Deep semantic analysis (local MiniLM — slower, catches wording gaps a keyword check misses)
     </label>
+
+    <div class="ai-optin" id="aiOptin">
+      <label class="ai-toggle">
+        <input type="checkbox" id="externalAi">
+        <span>
+          <strong>Optional AI screening (external AI)</strong>
+          <span class="muted small">Sends only a redacted preview, after you review it and consent. Returns an AI match score and select/reject recommendation; local ATS analysis stays visible below.</span>
+        </span>
+      </label>
+      <div class="ai-panel" id="aiPanel" hidden>
+        <p class="note">Contact details, links, handles, and the top resume name are replaced locally before the preview. Review both boxes — nothing leaves this page until you tick consent and press the button. Redaction is best-effort; remove other sensitive details from your source text first if needed.</p>
+        <div class="ai-preview-meta" id="aiRedactionSummary">—</div>
+        <div class="ai-preview-grid">
+          <label class="note">Redacted job description<textarea id="aiJdPreview" readonly spellcheck="false"></textarea></label>
+          <label class="note">Redacted resume<textarea id="aiResumePreview" readonly spellcheck="false"></textarea></label>
+        </div>
+        <label class="ai-consent note">
+          <input type="checkbox" id="aiConsent">
+          I reviewed the redacted preview and consent to sending it to the configured external AI endpoint for an AI match score and select/reject recommendation.
+        </label>
+        <button class="ghost ai-btn" id="btnAiReview" type="button" disabled>Get AI score &amp; decision</button>
+        <p class="note" id="aiGateHint"></p>
+        <p class="note ai-status" id="aiStatus" role="status" aria-live="polite" hidden></p>
+      </div>
+    </div>
+
     <p class="muted tiny" id="hint">Add a job description and a resume to start.</p>
   </section>
 
@@ -82,6 +108,7 @@
       <h3>Your ATS report appears here</h3>
       <p class="muted">Score, missing keywords, section checks, and parser warnings — scored the way Workday, Taleo and Greenhouse-style parsers read a file.</p>
     </div>
+    <div id="aiReview" hidden></div>
     <div id="report" hidden></div>
   </section>
 
@@ -182,7 +209,7 @@
 </div>
 
 <footer class="footer">
-  <span>Resume text is parsed in your browser · PDF.js · Mammoth.js · fflate · No accounts, no cost</span>
+  <span>Resume text is parsed in your browser · external AI only on opt-in · PDF.js · Mammoth.js · fflate · No accounts, no cost</span>
 </footer>
 
 <div id="modalRoot"></div>
@@ -195,6 +222,7 @@
 <script src="vendor/compromise.min.js"></script>
 <script src="data/onet-skills.js"></script>
 <script src="samples.js"></script>
+<script src="privacy.js"></script>
 <script src="app.js"></script>
 <script src="bulk.js"></script>
 <script>
