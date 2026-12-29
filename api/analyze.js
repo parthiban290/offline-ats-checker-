@@ -11,8 +11,63 @@ const LIMITS = {
   perchancePromptMax: 36000
 };
 
-const RATE_LIMIT = { windowMs: 10 * 60 * 1000, max: 12 };
+const RATE_LIMIT = { windowMs: 10 * 60 * 1000, max: 120 };
 const rateBuckets = new Map();
+const MAX_OUTPUT_TOKENS = 4096;
+const LONG_MAX_OUTPUT_TOKENS = 8192;
+
+const AI_PROVIDERS = {
+  gemini: {
+    label: 'Gemini',
+    protocol: 'gemini',
+    defaultModel: 'gemini-3.5-flash-lite'
+  },
+  openai: {
+    label: 'OpenAI',
+    protocol: 'openai',
+    defaultModel: 'gpt-6-luna',
+    endpoint: 'https://api.openai.com/v1/chat/completions'
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    protocol: 'openai',
+    defaultModel: 'openai/gpt-6-luna',
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions'
+  },
+  groq: {
+    label: 'Groq',
+    protocol: 'openai',
+    defaultModel: 'openai/gpt-oss-120b',
+    endpoint: 'https://api.groq.com/openai/v1/chat/completions'
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    protocol: 'openai',
+    defaultModel: 'deepseek-flash',
+    endpoint: 'https://api.deepseek.com/v1/chat/completions'
+  },
+  anthropic: {
+    label: 'Anthropic',
+    protocol: 'anthropic',
+    defaultModel: 'claude-haiku-5-5',
+    endpoint: 'https://api.anthropic.com/v1/messages'
+  },
+  custom: {
+    label: 'the AI provider',
+    protocol: 'openai',
+    defaultModel: ''
+  }
+};
+
+const PROVIDER_KEY_ENVS = [
+  { env: 'GEMINI_API_KEY', provider: 'gemini' },
+  { env: 'GOOGLE_API_KEY', provider: 'gemini' },
+  { env: 'OPENAI_API_KEY', provider: 'openai' },
+  { env: 'OPENROUTER_API_KEY', provider: 'openrouter' },
+  { env: 'GROQ_API_KEY', provider: 'groq' },
+  { env: 'DEEPSEEK_API_KEY', provider: 'deepseek' },
+  { env: 'ANTHROPIC_API_KEY', provider: 'anthropic' }
+];
 
 const SYSTEM_PROMPT = [
   'You are an ATS screening assistant for a human recruiter.',
@@ -142,28 +197,29 @@ function validatePayload(payload) {
   const resume = typeof payload.resumeText === 'string' ? payload.resumeText.trim() : '';
   if (jd.length < LIMITS.jdMin) throw httpError(400, 'Job description is too short to review.', 'JD_TOO_SHORT');
   if (resume.length < LIMITS.resumeMin) throw httpError(400, 'Resume text is too short to review.', 'RESUME_TOO_SHORT');
-  if (jd.length > LIMITS.jdMax) throw httpError(413, 'Job description is longer than ' + LIMITS.jdMax + ' characters. Shorten it before requesting AI screening.', 'JD_TOO_LONG');
-  if (resume.length > LIMITS.resumeMax) throw httpError(413, 'Resume text is longer than ' + LIMITS.resumeMax + ' characters. Shorten it before requesting AI screening.', 'RESUME_TOO_LONG');
+  if (jd.length > LIMITS.jdMax) throw httpError(413, 'Job description is longer than ' + LIMITS.jdMax + ' characters. Shorten it before requesting AI analysis.', 'JD_TOO_LONG');
+  if (resume.length > LIMITS.resumeMax) throw httpError(413, 'Resume text is longer than ' + LIMITS.resumeMax + ' characters. Shorten it before requesting AI analysis.', 'RESUME_TOO_LONG');
   return { jobDescription: jd, resumeText: resume };
 }
 
-function normalizeEndpoint(raw, env) {
+function normalizeEndpoint(raw, env, variableName) {
+  const name = variableName || 'FREELLMAPI_BASE_URL';
   let parsed;
   try {
     parsed = new URL(raw);
   } catch (e) {
-    throw new Error('FREELLMAPI_BASE_URL must be a valid URL, for example https://gateway.example.com/v1.');
+    throw new Error(name + ' must be a valid URL, for example https://gateway.example.com/v1.');
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('FREELLMAPI_BASE_URL must start with https:// or http://.');
-  if (parsed.username || parsed.password) throw new Error('FREELLMAPI_BASE_URL must not include a username or password.');
-  if (parsed.search || parsed.hash) throw new Error('FREELLMAPI_BASE_URL must not include a query string or fragment.');
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error(name + ' must start with https:// or http://.');
+  if (parsed.username || parsed.password) throw new Error(name + ' must not include a username or password.');
+  if (parsed.search || parsed.hash) throw new Error(name + ' must not include a query string or fragment.');
   env = env || {};
   if (env.VERCEL || env.VERCEL_ENV || env.NOW_REGION) {
     const host = parsed.hostname.toLowerCase();
     if (host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host.startsWith('127.') || host === '0.0.0.0' || host === '::1' || host === '[::1]') {
-      throw new Error('FREELLMAPI_BASE_URL points to localhost, which Vercel cannot reach. Use a public HTTPS gateway URL.');
+      throw new Error(name + ' points to localhost, which Vercel cannot reach. Use a public HTTPS gateway URL.');
     }
-    if (parsed.protocol !== 'https:') throw new Error('FREELLMAPI_BASE_URL must use HTTPS on Vercel.');
+    if (parsed.protocol !== 'https:') throw new Error(name + ' must use HTTPS on Vercel.');
   }
   let path = parsed.pathname.replace(/\/+$/, '');
   if (!path) path = '/v1/chat/completions';
@@ -199,7 +255,7 @@ function normalizePerchanceEndpoint(raw, env) {
 function loadPerchanceConfig(env) {
   const key = String(env.PERCHANCE_API_KEY || '').trim();
   const rawBase = String(env.PERCHANCE_API_URL || '').trim();
-  if (!key) return { ok: false, error: 'AI screening is not configured. Add PERCHANCE_API_KEY in Environment Variables.' };
+  if (!key) return { ok: false, error: 'AI analysis is not configured. Add PERCHANCE_API_KEY in Environment Variables.' };
   if (/[^\x21-\x7E]/.test(key)) {
     return { ok: false, error: 'PERCHANCE_API_KEY contains invalid characters. Copy the ASCII key from your Perchance API .env.' };
   }
@@ -220,7 +276,7 @@ function loadFreeLlmConfig(env) {
   const key = String(env.FREELLMAPI_API_KEY || '').trim();
   const rawBase = String(env.FREELLMAPI_BASE_URL || '').trim();
   const model = String(env.FREELLMAPI_MODEL || 'auto').trim() || 'auto';
-  if (!key) return { ok: false, error: 'AI screening is not configured. Add FREELLMAPI_API_KEY in Environment Variables.' };
+  if (!key) return { ok: false, error: 'AI analysis is not configured. Add FREELLMAPI_API_KEY in Environment Variables.' };
   if (/[^\x21-\x7E]/.test(key)) {
     return { ok: false, error: 'FREELLMAPI_API_KEY contains invalid characters. Copy a fresh ASCII key from the FreeLLMAPI Keys page.' };
   }
@@ -238,13 +294,216 @@ function loadFreeLlmConfig(env) {
   return { ok: true, provider: 'freellmapi', endpoint, key, model };
 }
 
+function normalizeProviderName(raw) {
+  const name = String(raw || '').trim().toLowerCase().replace(/[_\s]+/g, '-');
+  const aliases = {
+    gemini: 'gemini',
+    google: 'gemini',
+    'google-gemini': 'gemini',
+    openai: 'openai',
+    openrouter: 'openrouter',
+    'open-router': 'openrouter',
+    groq: 'groq',
+    deepseek: 'deepseek',
+    'deep-seek': 'deepseek',
+    anthropic: 'anthropic',
+    claude: 'anthropic',
+    custom: 'custom',
+    'openai-compatible': 'custom',
+    compatible: 'custom'
+  };
+  return aliases[name] || '';
+}
+
+function detectProviderFromKey(key) {
+  const value = String(key || '');
+  if (/^AIza/.test(value)) return 'gemini';
+  if (/^sk-ant-/.test(value)) return 'anthropic';
+  if (/^sk-or-/.test(value)) return 'openrouter';
+  if (/^gsk_/.test(value)) return 'groq';
+  if (/^sk-/.test(value)) return 'openai';
+  return '';
+}
+
+function loadDirectConfig(env) {
+  env = env || {};
+  const genericKey = String(env.AI_API_KEY || '').trim();
+  const rawProvider = String(env.AI_PROVIDER || '').trim();
+  const rawBase = String(env.AI_BASE_URL || '').trim();
+  const rawModel = String(env.AI_MODEL || '').trim();
+  const rawTimeout = String(env.AI_TIMEOUT_MS || '').trim();
+  let aliasEntry = null;
+  PROVIDER_KEY_ENVS.some(function (entry) {
+    const value = String(env[entry.env] || '').trim();
+    if (value) {
+      aliasEntry = { env: entry.env, provider: entry.provider, key: value };
+      return true;
+    }
+    return false;
+  });
+
+  const hasDirect = !!(genericKey || rawProvider || rawBase || rawModel || rawTimeout || aliasEntry);
+  if (!hasDirect) return { configured: false };
+
+  let explicitProvider = '';
+  if (rawProvider) {
+    explicitProvider = normalizeProviderName(rawProvider);
+    if (!explicitProvider) {
+      return {
+        configured: true,
+        ok: false,
+        error: 'AI_PROVIDER is not recognized. Use gemini, openai, openrouter, groq, deepseek, anthropic, or custom.'
+      };
+    }
+  }
+
+  let key = '';
+  let keySource = '';
+  let provider = '';
+  if (genericKey) {
+    key = genericKey;
+    keySource = 'AI_API_KEY';
+  } else if (explicitProvider) {
+    if (explicitProvider === 'custom') {
+      return { configured: true, ok: false, error: 'AI_API_KEY is missing. Add AI_API_KEY in Vercel Environment Variables.' };
+    }
+    const match = PROVIDER_KEY_ENVS.find(function (entry) {
+      return entry.provider === explicitProvider && String(env[entry.env] || '').trim();
+    });
+    if (!match) {
+      return {
+        configured: true,
+        ok: false,
+        error: 'AI_API_KEY is missing. Add AI_API_KEY (or the key configured for ' + AI_PROVIDERS[explicitProvider].label + ') in Vercel Environment Variables.'
+      };
+    }
+    key = String(env[match.env]).trim();
+    keySource = match.env;
+  } else if (aliasEntry) {
+    key = aliasEntry.key;
+    keySource = aliasEntry.env;
+    provider = aliasEntry.provider;
+  } else {
+    return { configured: true, ok: false, error: 'AI_API_KEY is missing. Add AI_API_KEY in Vercel Environment Variables.' };
+  }
+
+  if (/[^\x21-\x7E]/.test(key)) {
+    return { configured: true, ok: false, error: keySource + ' contains invalid characters. Copy the key again from your AI provider.' };
+  }
+  if (key.length < 16) {
+    return { configured: true, ok: false, error: keySource + ' looks too short. Copy the full key from your AI provider.' };
+  }
+
+  if (!provider) {
+    if (explicitProvider) provider = explicitProvider;
+    else if (rawBase) provider = 'custom';
+    else {
+      provider = detectProviderFromKey(key);
+      if (!provider) {
+        return {
+          configured: true,
+          ok: false,
+          error: 'Could not tell which AI provider AI_API_KEY belongs to. Set AI_PROVIDER (gemini, openai, openrouter, groq, deepseek, anthropic, or custom) in Vercel Environment Variables.'
+        };
+      }
+    }
+  }
+
+  const info = AI_PROVIDERS[provider];
+  let model = rawModel || info.defaultModel;
+  if (!model) {
+    return {
+      configured: true,
+      ok: false,
+      error: 'AI_MODEL is required when using AI_PROVIDER=custom or AI_BASE_URL. Add AI_MODEL in Vercel Environment Variables.'
+    };
+  }
+  if (provider === 'gemini') {
+    model = model.replace(/^models\//i, '');
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(model)) {
+      return { configured: true, ok: false, error: 'AI_MODEL contains invalid characters.' };
+    }
+  } else if (!/^[A-Za-z0-9._:/-]{1,100}$/.test(model)) {
+    return { configured: true, ok: false, error: 'AI_MODEL contains invalid characters.' };
+  }
+
+  let endpoint;
+  try {
+    if (provider === 'custom') {
+      if (!rawBase) {
+        return {
+          configured: true,
+          ok: false,
+          error: 'AI_BASE_URL is missing. Add the public HTTPS base URL of your OpenAI-compatible AI provider.'
+        };
+      }
+      endpoint = normalizeEndpoint(rawBase, env, 'AI_BASE_URL');
+    } else if (info.protocol === 'openai') {
+      endpoint = rawBase ? normalizeEndpoint(rawBase, env, 'AI_BASE_URL') : info.endpoint;
+    } else {
+      if (rawBase) {
+        return {
+          configured: true,
+          ok: false,
+          error: 'AI_BASE_URL is only supported for OpenAI-compatible providers. Remove AI_BASE_URL or use an OpenAI-compatible provider.'
+        };
+      }
+      if (provider === 'gemini') {
+        endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+      } else {
+        endpoint = info.endpoint;
+      }
+    }
+  } catch (e) {
+    return { configured: true, ok: false, error: e.message };
+  }
+
+  return {
+    configured: true,
+    ok: true,
+    provider: provider,
+    protocol: info.protocol,
+    label: info.label,
+    endpoint: endpoint,
+    key: key,
+    model: model
+  };
+}
+
 function loadConfig(env) {
   env = env || {};
-  // Perchance is used whenever it is configured; FreeLLMAPI is the fallback.
+  // A direct provider key (Vercel env) is the primary path. Perchance and
+  // FreeLLMAPI remain supported as legacy fallbacks when no direct key is set.
+  const direct = loadDirectConfig(env);
+  if (direct.configured) return direct;
   if (String(env.PERCHANCE_API_KEY || '').trim() || String(env.PERCHANCE_API_URL || '').trim()) {
     return loadPerchanceConfig(env);
   }
-  return loadFreeLlmConfig(env);
+  if (String(env.FREELLMAPI_API_KEY || '').trim() || String(env.FREELLMAPI_BASE_URL || '').trim()) {
+    return loadFreeLlmConfig(env);
+  }
+  return {
+    configured: false,
+    ok: false,
+    error: 'AI analysis is not configured. Add AI_API_KEY in Vercel Environment Variables, then redeploy.'
+  };
+}
+
+function publicAiStatus(env) {
+  const config = loadConfig(env || {});
+  if (!config.ok) {
+    return {
+      configured: false,
+      message: config.error || 'AI analysis is not configured. Add AI_API_KEY in Vercel Environment Variables, then redeploy.'
+    };
+  }
+  const label = config.label || (config.provider === 'perchance' ? 'Perchance' : (config.provider === 'freellmapi' ? 'FreeLLMAPI' : String(config.provider || 'AI')));
+  return {
+    configured: true,
+    provider: config.provider || '',
+    label: label,
+    model: config.model || ''
+  };
 }
 
 function clientIp(req) {
@@ -446,6 +705,25 @@ function extractMessageContent(data) {
   return content.trim();
 }
 
+function extractGeminiContent(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.candidates) || !data.candidates[0]) return '';
+  const content = data.candidates[0].content;
+  const parts = content && Array.isArray(content.parts) ? content.parts : [];
+  return parts.map(function (part) {
+    if (!part || typeof part !== 'object' || part.thought === true) return '';
+    return typeof part.text === 'string' ? part.text : '';
+  }).join('').trim();
+}
+
+function extractAnthropicContent(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.content)) return '';
+  return data.content.map(function (part) {
+    if (typeof part === 'string') return part;
+    if (!part || typeof part !== 'object') return '';
+    return part.type === 'text' && typeof part.text === 'string' ? part.text : '';
+  }).join('').trim();
+}
+
 function parseReview(content) {
   try {
     return normalizeReview(extractJsonObject(content));
@@ -461,7 +739,10 @@ function parseReview(content) {
 }
 
 function timeoutMs(env, provider) {
-  const raw = provider === 'perchance' ? env.PERCHANCE_TIMEOUT_MS : env.FREELLMAPI_TIMEOUT_MS;
+  const key = provider === 'perchance'
+    ? 'PERCHANCE_TIMEOUT_MS'
+    : (provider === 'freellmapi' ? 'FREELLMAPI_TIMEOUT_MS' : 'AI_TIMEOUT_MS');
+  const raw = env[key];
   const configured = Number(raw);
   if (!Number.isFinite(configured) || configured <= 0) return 50000;
   return Math.max(1000, Math.min(55000, configured));
@@ -486,7 +767,7 @@ function buildPerchancePrompt(redacted) {
 async function requestPerchanceReview(config, redacted, env) {
   const prompt = buildPerchancePrompt(redacted);
   if (prompt.length > LIMITS.perchancePromptMax) {
-    throw httpError(413, 'The redacted job description and resume are too long for AI screening. Shorten them and try again.', 'AI_PROMPT_TOO_LONG');
+    throw httpError(413, 'The redacted job description and resume are too long for AI analysis. Shorten them and try again.', 'AI_PROMPT_TOO_LONG');
   }
   const controller = new AbortController();
   const timer = setTimeout(function () { controller.abort(); }, timeoutMs(env, 'perchance'));
@@ -506,7 +787,7 @@ async function requestPerchanceReview(config, redacted, env) {
     rawBody = await response.text();
   } catch (err) {
     if (err && err.name === 'AbortError') {
-      throw httpError(504, 'AI screening timed out. The Perchance generator took too long — try again.', 'AI_TIMEOUT');
+      throw httpError(504, 'AI analysis timed out. The Perchance generator took too long — try again.', 'AI_TIMEOUT');
     }
     throw httpError(502, 'Could not reach the configured Perchance API endpoint.', 'AI_UNREACHABLE');
   } finally {
@@ -518,7 +799,7 @@ async function requestPerchanceReview(config, redacted, env) {
     if (response.status === 401 || response.status === 403) {
       throw httpError(503, 'The Perchance API rejected the credentials. Check PERCHANCE_API_KEY.', 'AI_AUTH_FAILED');
     }
-    if (response.status === 504) throw httpError(504, 'AI screening timed out in the Perchance generator. Try again.', 'AI_TIMEOUT');
+    if (response.status === 504) throw httpError(504, 'AI analysis timed out in the Perchance generator. Try again.', 'AI_TIMEOUT');
     throw httpError(502, 'The Perchance API returned HTTP ' + response.status + '. Check PERCHANCE_API_URL and that the Perchance API is running.', 'AI_UPSTREAM');
   }
 
@@ -565,7 +846,7 @@ async function requestFreeLlmReview(config, redacted, env) {
     rawBody = await response.text();
   } catch (err) {
     if (err && err.name === 'AbortError') {
-      throw httpError(504, 'AI screening timed out. Try again or check the FreeLLMAPI gateway.', 'AI_TIMEOUT');
+      throw httpError(504, 'AI analysis timed out. Try again or check the FreeLLMAPI gateway.', 'AI_TIMEOUT');
     }
     throw httpError(502, 'Could not reach the configured FreeLLMAPI endpoint.', 'AI_UNREACHABLE');
   } finally {
@@ -594,9 +875,282 @@ async function requestFreeLlmReview(config, redacted, env) {
   return { review: review, model: model, routedVia: routedVia };
 }
 
+function isGeminiFlashModel(model) {
+  return /^gemini-2\.5-flash(?:-lite)?(?:-|$)/i.test(String(model || ''));
+}
+
+function geminiMaxOutputTokens(model) {
+  return /^gemini-2\.5-pro(?:-|$)/i.test(String(model || '')) ? LONG_MAX_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
+}
+
+function isModernOpenAiModel(model) {
+  return /^(?:gpt-(?:[5-9]|1\d)|o[1-9])(?:[.-]|$)/i.test(String(model || ''));
+}
+
+function isOpenRouterModernOpenAiModel(model) {
+  return /^(?:~?openai\/)?(?:gpt-(?:5|6)|o[1-9])(?:[.:-]|$)/i.test(String(model || ''));
+}
+
+function supportsNoReasoningEffort(model) {
+  const id = String(model || '').replace(/^~?openai\//i, '');
+  if (/^gpt-6-luna(?:[.:-]|$)/i.test(id)) return true;
+  if (/^gpt-5\.(?:1|2|4|5|6)(?:[.:-]|$)/i.test(id)) {
+    return !/^gpt-5\.\d+-(?:chat|pro|search)(?:[.:-]|$)/i.test(id);
+  }
+  return false;
+}
+
+function isGroqGptOssModel(model) {
+  return /^openai\/gpt-oss-/i.test(String(model || ''));
+}
+
+function isAnthropicHaikuModel(model) {
+  return /^claude-haiku-/i.test(String(model || ''));
+}
+
+function openAiCompatibleHeaders(key) {
+  return {
+    'Authorization': 'Bearer ' + key,
+    'Content-Type': 'application/json',
+    'Accept': 'application/json'
+  };
+}
+
+function buildDirectRequest(config, redacted) {
+  const userContent = JSON.stringify({
+    job_description: redacted.jobDescription,
+    resume: redacted.resumeText
+  });
+  if (config.protocol === 'gemini') {
+    const generationConfig = {
+      maxOutputTokens: geminiMaxOutputTokens(config.model),
+      responseMimeType: 'application/json'
+    };
+    if (isGeminiFlashModel(config.model)) {
+      // Gemini 2.5 Flash counts thinking tokens against maxOutputTokens.
+      // Older Flash models accept thinkingBudget; Gemini 3+ models use
+      // thinking_level and reject thinkingBudget, so only set it for 2.5 Flash.
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+    return {
+      headers: {
+        'x-goog-api-key': config.key,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: {
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [{ role: 'user', parts: [{ text: userContent }] }],
+        generationConfig: generationConfig
+      }
+    };
+  }
+  if (config.protocol === 'anthropic') {
+    const body = {
+      model: config.model,
+      max_tokens: isAnthropicHaikuModel(config.model) ? MAX_OUTPUT_TOKENS : LONG_MAX_OUTPUT_TOKENS,
+      system: SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: userContent }]
+    };
+    if (isAnthropicHaikuModel(config.model)) {
+      // Claude Haiku 5.5 enables adaptive thinking by default and counts
+      // thinking tokens against max_tokens. Disable it for a fast JSON reply.
+      body.thinking = { type: 'disabled' };
+    }
+    return {
+      headers: {
+        'x-api-key': config.key,
+        'anthropic-version': '2023-06-01',
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: body
+    };
+  }
+  if (config.provider === 'openai') {
+    const modern = isModernOpenAiModel(config.model);
+    const body = {
+      model: config.model,
+      stream: false
+    };
+    if (modern) {
+      body.messages = [
+        { role: 'developer', content: SYSTEM_PROMPT },
+        { role: 'user', content: userContent }
+      ];
+      // GPT-6 Luna and GPT-5.1+ accept reasoning_effort "none"; older GPT-5,
+      // o-series, and models such as GPT-6 Astra/Sol reject it. Omit it there
+      // and leave room for thinking tokens.
+      if (supportsNoReasoningEffort(config.model)) {
+        body.reasoning_effort = 'none';
+        body.max_completion_tokens = MAX_OUTPUT_TOKENS;
+      } else {
+        body.max_completion_tokens = LONG_MAX_OUTPUT_TOKENS;
+      }
+    } else {
+      body.messages = [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: userContent }
+      ];
+      body.temperature = 0.2;
+      body.max_tokens = MAX_OUTPUT_TOKENS;
+    }
+    return { headers: openAiCompatibleHeaders(config.key), body: body };
+  }
+  if (config.provider === 'openrouter') {
+    const modern = isOpenRouterModernOpenAiModel(config.model);
+    const body = {
+      model: config.model,
+      stream: false
+    };
+    if (modern) {
+      body.messages = [
+        { role: 'developer', content: SYSTEM_PROMPT },
+        { role: 'user', content: userContent }
+      ];
+      if (supportsNoReasoningEffort(config.model)) {
+        body.reasoning_effort = 'none';
+        body.max_completion_tokens = MAX_OUTPUT_TOKENS;
+      } else {
+        body.max_completion_tokens = LONG_MAX_OUTPUT_TOKENS;
+      }
+    } else {
+      body.messages = [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: userContent }
+      ];
+      body.max_tokens = MAX_OUTPUT_TOKENS;
+    }
+    return { headers: openAiCompatibleHeaders(config.key), body: body };
+  }
+  if (config.provider === 'groq') {
+    if (isGroqGptOssModel(config.model)) {
+      return {
+        headers: openAiCompatibleHeaders(config.key),
+        body: {
+          model: config.model,
+          messages: [
+            { role: 'user', content: SYSTEM_PROMPT + '\n\n' + userContent }
+          ],
+          reasoning_effort: 'low',
+          include_reasoning: false,
+          max_completion_tokens: MAX_OUTPUT_TOKENS,
+          response_format: { type: 'json_object' },
+          stream: false
+        }
+      };
+    }
+    return {
+      headers: openAiCompatibleHeaders(config.key),
+      body: {
+        model: config.model,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userContent }
+        ],
+        temperature: 0.2,
+        max_tokens: MAX_OUTPUT_TOKENS,
+        stream: false
+      }
+    };
+  }
+  if (config.provider === 'deepseek') {
+    return {
+      headers: openAiCompatibleHeaders(config.key),
+      body: {
+        model: config.model,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userContent }
+        ],
+        thinking: { type: 'disabled' },
+        temperature: 0.2,
+        max_tokens: MAX_OUTPUT_TOKENS,
+        response_format: { type: 'json_object' },
+        stream: false
+      }
+    };
+  }
+  return {
+    headers: openAiCompatibleHeaders(config.key),
+    body: {
+      model: config.model,
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: userContent }
+      ],
+      temperature: 0.2,
+      max_tokens: MAX_OUTPUT_TOKENS,
+      stream: false
+    }
+  };
+}
+
+function extractDirectContent(protocol, data) {
+  if (protocol === 'gemini') return extractGeminiContent(data);
+  if (protocol === 'anthropic') return extractAnthropicContent(data);
+  return extractMessageContent(data);
+}
+
+async function requestDirectReview(config, redacted, env) {
+  const request = buildDirectRequest(config, redacted);
+  const label = config.label || 'the AI provider';
+  const controller = new AbortController();
+  const timer = setTimeout(function () { controller.abort(); }, timeoutMs(env, config.provider));
+  let response;
+  let rawBody;
+  try {
+    response = await fetch(config.endpoint, {
+      method: 'POST',
+      headers: request.headers,
+      body: JSON.stringify(request.body),
+      signal: controller.signal
+    });
+    rawBody = await response.text();
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw httpError(504, 'AI analysis timed out. Try again.', 'AI_TIMEOUT');
+    }
+    throw httpError(502, 'Could not reach ' + label + '. Check the provider status and try again.', 'AI_UNREACHABLE');
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    if (response.status === 429) throw httpError(429, 'The AI provider is rate-limited right now. Wait a moment and try again.', 'AI_RATE_LIMITED');
+    if (response.status === 401 || response.status === 403) {
+      throw httpError(503, 'The AI provider rejected the API key. Check AI_API_KEY in Vercel Environment Variables and redeploy.', 'AI_AUTH_FAILED');
+    }
+    if (response.status === 404) {
+      throw httpError(502, label + ' could not find the configured model. Check AI_MODEL and AI_PROVIDER.', 'AI_UPSTREAM');
+    }
+    if (response.status === 504) throw httpError(504, 'AI analysis timed out in ' + label + '. Try again.', 'AI_TIMEOUT');
+    throw httpError(502, 'The AI provider returned HTTP ' + response.status + '. Check AI_PROVIDER, AI_MODEL, and provider availability.', 'AI_UPSTREAM');
+  }
+
+  let data;
+  try {
+    data = JSON.parse(rawBody);
+  } catch (e) {
+    throw httpError(502, 'The AI provider returned a non-JSON response. Check AI_BASE_URL or provider status.', 'AI_BAD_RESPONSE');
+  }
+  const content = extractDirectContent(config.protocol, data);
+  if (!content) {
+    if (data && data.error) {
+      throw httpError(502, 'The AI provider returned an error. Check AI_MODEL and the configured API key.', 'AI_UPSTREAM');
+    }
+    throw httpError(502, 'The AI provider returned an empty response.', 'AI_EMPTY');
+  }
+  const review = parseReview(content);
+  const routedVia = String(response.headers && typeof response.headers.get === 'function' ? (response.headers.get('x-routed-via') || '') : '').replace(/[\u0000-\u001f]/g, '').slice(0, 120);
+  const model = String((data && (data.model || data.modelVersion)) || config.model).replace(/[\u0000-\u001f]/g, '').slice(0, 120);
+  return { review: review, model: model, routedVia: routedVia };
+}
+
 async function requestReview(config, redacted, env) {
   if (config.provider === 'perchance') return requestPerchanceReview(config, redacted, env);
-  return requestFreeLlmReview(config, redacted, env);
+  if (config.provider === 'freellmapi') return requestFreeLlmReview(config, redacted, env);
+  return requestDirectReview(config, redacted, env);
 }
 
 async function handler(req, res) {
@@ -626,14 +1180,14 @@ async function handler(req, res) {
     }
     const retryAfter = checkRateLimit(req);
     if (retryAfter) {
-      sendJson(res, 429, { error: 'Too many AI screening requests. Try again in ' + Math.ceil(retryAfter / 60) + ' minute(s).', code: 'AI_RATE_LIMITED' }, { 'Retry-After': String(retryAfter) });
+      sendJson(res, 429, { error: 'Too many AI analysis requests. Try again in ' + Math.ceil(retryAfter / 60) + ' minute(s).', code: 'AI_RATE_LIMITED' }, { 'Retry-After': String(retryAfter) });
       return;
     }
     const result = await requestReview(config, redacted, process.env);
     sendJson(res, 200, result);
   } catch (err) {
     const status = Number(err && err.status) || 500;
-    const message = err && err.status ? err.message : 'AI screening failed unexpectedly.';
+    const message = err && err.status ? err.message : 'AI analysis failed unexpectedly.';
     sendJson(res, status, { error: message, code: (err && err.code) || 'AI_ERROR' });
   }
 }
@@ -642,16 +1196,28 @@ handler._internals = {
   LIMITS: LIMITS,
   RATE_LIMIT: RATE_LIMIT,
   SYSTEM_PROMPT: SYSTEM_PROMPT,
+  AI_PROVIDERS: AI_PROVIDERS,
   normalizeEndpoint: normalizeEndpoint,
   normalizePerchanceEndpoint: normalizePerchanceEndpoint,
-  buildPerchancePrompt: buildPerchancePrompt,
+  normalizeProviderName: normalizeProviderName,
+  detectProviderFromKey: detectProviderFromKey,
+  loadDirectConfig: loadDirectConfig,
   loadConfig: loadConfig,
+  publicAiStatus: publicAiStatus,
+  buildPerchancePrompt: buildPerchancePrompt,
+  buildDirectRequest: buildDirectRequest,
   isSameOrigin: isSameOrigin,
   extractJsonObject: extractJsonObject,
   normalizeScoreValue: normalizeScoreValue,
   normalizeDecision: normalizeDecision,
   normalizeReview: normalizeReview,
   extractMessageContent: extractMessageContent,
+  extractGeminiContent: extractGeminiContent,
+  extractAnthropicContent: extractAnthropicContent,
+  MAX_OUTPUT_TOKENS: MAX_OUTPUT_TOKENS,
+  LONG_MAX_OUTPUT_TOKENS: LONG_MAX_OUTPUT_TOKENS,
+  isGeminiFlashModel: isGeminiFlashModel,
+  supportsNoReasoningEffort: supportsNoReasoningEffort,
   parseReview: parseReview,
   readJsonBody: readJsonBody,
   resetRateLimit: resetRateLimit

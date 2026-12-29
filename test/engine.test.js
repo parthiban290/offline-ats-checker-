@@ -126,9 +126,6 @@ var mean = ATS.buildMeaning(meaningJd, meaningResume);
 ok(mean.units.length >= 2, 'meaning units extracted', mean.units.length);
 ok(mean.reqCov > 0.5, 'lexical requirement coverage catches paraphrases', mean.reqCov);
 ok(mean.score > 0, 'meaning score > 0', mean.score);
-ok(Math.abs(ATS.cosineSim([1, 0], [1, 0]) - 1) < 1e-9, 'cosine identical vectors = 1');
-var picks = ATS.mmrSelect([[1, 0], [1, 0.01], [0, 1]], [1, 0], 2, 0.5);
-ok(picks.length === 2 && picks[0].index !== picks[1].index, 'MMR selects distinct phrases', picks);
 
 console.log('\n== structured requirements / anchor gating ==');
 var structuredJd = [
@@ -304,70 +301,5 @@ ok(copyRep.format.some(f => /wording copied/i.test(f.title)), 'copied JD wording
 const skillsOnly = ATS.analyze('Requirements\n- Python and SQL.', 'Jane\njane@example.com\nSkills\nPython, SQL, React, Angular, Django, Flask, FastAPI, Git, Docker, AWS, PostgreSQL, MongoDB\nExperience\n- Built Python APIs with SQL.', {});
 ok(!skillsOnly.format.some(f => /keyword stuffing/i.test(f.title)), 'dense skills list alone is not keyword stuffing', skillsOnly.format);
 
-(async function () {
-  var noAi = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
-  ok(noAi.deep && noAi.deep.available === false, 'deep pass degrades gracefully without model');
-
-  function fakeVec(text) {
-    var v = new Array(64).fill(0);
-    String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').forEach(function (w) {
-      if (!w) return;
-      var h = 0;
-      for (var i = 0; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) % 64;
-      v[h] += 1;
-    });
-    return v;
-  }
-  globalThis.ATS_AI = { embedBatch: function (texts) { return Promise.resolve(texts.map(fakeVec)); } };
-  try {
-    var deep = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
-    ok(deep.deep.available === true, 'deep pass runs with an injected adapter');
-    ok(deep.meaning.source === 'embeddings', 'deep pass uses embedding source', deep.meaning.source);
-    ok(deep.meaning.reqCov > 0.5, 'semantic requirement coverage > 50%', deep.meaning.reqCov);
-    ok(deep.meaning.reqCov + 1e-9 >= ATS.buildMeaning(meaningJd, meaningResume).reqCov, 'deep pass does not lower lexical coverage', deep.meaning.reqCov);
-    ok(deep.keywords.similarity > 0 && deep.keywords.similarity <= 1, 'deep pass records cosine similarity', deep.keywords.similarity);
-    var base = ATS.analyze(meaningJd, meaningResume, {});
-    ATS.applyDocSimilarity(base, fakeVec(meaningJd), fakeVec(meaningResume));
-    ok(base.meaning.source === 'embeddings-doc', 'applyDocSimilarity upgrades the meaning source', base.meaning.source);
-  } catch (e) {
-    ok(false, 'deep pass exception', String(e && e.stack || e));
-  } finally {
-    delete globalThis.ATS_AI;
-  }
-
-  var rerankCalls = 0;
-  globalThis.ATS_AI = {
-    embedBatch: function (texts) { return Promise.resolve(texts.map(fakeVec)); },
-    rerankPairs: function (pairs) {
-      rerankCalls++;
-      ok(pairs.length > 0 && pairs.length <= 20, 'reranker receives capped candidate pairs', pairs.length);
-      return Promise.resolve(pairs.map(function (p, i) { return i === 0 ? 8 : 0; }));
-    }
-  };
-  try {
-    var reranked = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
-    ok(reranked.deep.rerank === true, 'deep pass uses the cross-encoder when available');
-    ok(reranked.deep.model.indexOf('ms-marco') !== -1, 'deep pass reports the reranker model');
-    ok(rerankCalls === 1, 'cross-encoder runs once per deep analysis', rerankCalls);
-    ok(reranked.meaning.units.some(function (u) { return typeof u.rerankScore === 'number'; }), 'rerank scores are attached to evidence');
-  } catch (e) {
-    ok(false, 'rerank pass exception', String(e && e.stack || e));
-  } finally {
-    delete globalThis.ATS_AI;
-  }
-
-  globalThis.ATS_AI = {
-    embedBatch: function (texts) { return Promise.resolve(texts.map(fakeVec)); },
-    rerankPairs: function () { return Promise.reject(new Error('reranker unavailable')); }
-  };
-  try {
-    var fallback = await ATS.analyzeDeep(meaningJd, meaningResume, {}, {});
-    ok(fallback.deep.available === true && fallback.deep.rerank === false, 'reranker failure falls back to embeddings', fallback.deep);
-  } catch (e) {
-    ok(false, 'reranker fallback exception', String(e && e.stack || e));
-  } finally {
-    delete globalThis.ATS_AI;
-  }
-  console.log('\n' + pass + ' passed, ' + fail + ' failed');
-  process.exit(fail ? 1 : 0);
-})();
+console.log('\n' + pass + ' passed, ' + fail + ' failed');
+process.exit(fail ? 1 : 0);

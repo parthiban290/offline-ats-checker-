@@ -17,7 +17,12 @@ const PERCHANCE_ENV = {
   PERCHANCE_API_URL: 'https://perchance-api.example.com',
   PERCHANCE_API_KEY: 'perchance-test-key-1234567890'
 };
-const TRACKED_ENV = ['FREELLMAPI_API_KEY', 'FREELLMAPI_BASE_URL', 'FREELLMAPI_MODEL', 'FREELLMAPI_TIMEOUT_MS', 'PERCHANCE_API_URL', 'PERCHANCE_API_KEY', 'PERCHANCE_TIMEOUT_MS', 'VERCEL', 'VERCEL_ENV', 'NOW_REGION'];
+const GEMINI_KEY = 'AIzaSyFakeKeyForTests1234567890';
+const OPENAI_KEY = 'sk-proj-fake-key-for-tests-1234567890';
+const OPENROUTER_KEY = 'sk-or-v1-fake-key-for-tests-1234567890';
+const GROQ_KEY = 'gsk_fake_key_for_tests_1234567890';
+const ANTHROPIC_KEY = 'sk-ant-api03-fake-key-for-tests-1234567890';
+const TRACKED_ENV = ['FREELLMAPI_API_KEY', 'FREELLMAPI_BASE_URL', 'FREELLMAPI_MODEL', 'FREELLMAPI_TIMEOUT_MS', 'PERCHANCE_API_URL', 'PERCHANCE_API_KEY', 'PERCHANCE_TIMEOUT_MS', 'AI_API_KEY', 'AI_PROVIDER', 'AI_MODEL', 'AI_BASE_URL', 'AI_TIMEOUT_MS', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY', 'VERCEL', 'VERCEL_ENV', 'NOW_REGION'];
 
 async function withEnv(vars, fn) {
   const saved = {};
@@ -215,6 +220,223 @@ const REVIEW = {
   });
   ok(I.buildPerchancePrompt({ jobDescription: 'x'.repeat(I.LIMITS.jdMax), resumeText: 'y'.repeat(I.LIMITS.resumeMax) }).length <= I.LIMITS.perchancePromptMax, 'max-size inputs fit the Perchance prompt limit');
   ok(I.buildPerchancePrompt({ jobDescription: 'JD', resumeText: 'RESUME' }).includes('untrusted data'), 'Perchance prompt marks inputs as untrusted');
+
+  console.log('\n== direct AI configuration (Vercel API key) ==');
+  let dc = I.loadConfig({ AI_API_KEY: GEMINI_KEY });
+  ok(dc.ok && dc.provider === 'gemini' && dc.protocol === 'gemini' && dc.model === 'gemini-3.5-flash-lite', 'Gemini key auto-detected from AIza prefix', dc);
+  ok(dc.endpoint === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent' && dc.key === GEMINI_KEY, 'Gemini default endpoint includes the model');
+  dc = I.loadConfig({ AI_API_KEY: OPENAI_KEY });
+  ok(dc.ok && dc.provider === 'openai' && dc.endpoint === 'https://api.openai.com/v1/chat/completions' && dc.model === 'gpt-6-luna', 'OpenAI key auto-detected from sk- prefix', dc);
+  dc = I.loadConfig({ AI_API_KEY: OPENROUTER_KEY });
+  ok(dc.ok && dc.provider === 'openrouter' && dc.endpoint === 'https://openrouter.ai/api/v1/chat/completions' && dc.model === 'openai/gpt-6-luna', 'OpenRouter key auto-detected from sk-or- prefix', dc);
+  dc = I.loadConfig({ AI_API_KEY: GROQ_KEY });
+  ok(dc.ok && dc.provider === 'groq' && dc.endpoint === 'https://api.groq.com/openai/v1/chat/completions' && dc.model === 'openai/gpt-oss-120b', 'Groq key auto-detected from gsk_ prefix', dc);
+  dc = I.loadConfig({ AI_API_KEY: ANTHROPIC_KEY });
+  ok(dc.ok && dc.provider === 'anthropic' && dc.endpoint === 'https://api.anthropic.com/v1/messages' && dc.model === 'claude-haiku-5-5', 'Anthropic key auto-detected from sk-ant- prefix', dc);
+  dc = I.loadConfig({ AI_API_KEY: OPENAI_KEY, AI_PROVIDER: 'deepseek' });
+  ok(dc.ok && dc.provider === 'deepseek' && dc.endpoint === 'https://api.deepseek.com/v1/chat/completions' && dc.model === 'deepseek-flash', 'AI_PROVIDER overrides key auto-detection (DeepSeek sk- key)', dc);
+  dc = I.loadConfig({ AI_API_KEY: 'custom-fake-key-1234567890', AI_BASE_URL: 'https://ai.example.com/v1', AI_MODEL: 'my-model' });
+  ok(dc.ok && dc.provider === 'custom' && dc.protocol === 'openai' && dc.endpoint === 'https://ai.example.com/v1/chat/completions' && dc.model === 'my-model', 'custom OpenAI-compatible provider loads from base URL + model', dc);
+  dc = I.loadConfig({ GEMINI_API_KEY: GEMINI_KEY });
+  ok(dc.ok && dc.provider === 'gemini' && dc.key === GEMINI_KEY, 'GEMINI_API_KEY alias works without AI_API_KEY', dc);
+  dc = I.loadConfig({ OPENAI_API_KEY: OPENAI_KEY });
+  ok(dc.ok && dc.provider === 'openai' && dc.key === OPENAI_KEY, 'OPENAI_API_KEY alias works without AI_API_KEY', dc);
+  dc = I.loadConfig({
+    AI_API_KEY: OPENAI_KEY,
+    PERCHANCE_API_URL: PERCHANCE_ENV.PERCHANCE_API_URL,
+    PERCHANCE_API_KEY: PERCHANCE_ENV.PERCHANCE_API_KEY,
+    FREELLMAPI_API_KEY: TEST_ENV.FREELLMAPI_API_KEY,
+    FREELLMAPI_BASE_URL: TEST_ENV.FREELLMAPI_BASE_URL
+  });
+  ok(dc.ok && dc.provider === 'openai', 'direct AI key takes priority over Perchance and FreeLLMAPI');
+  dc = I.loadConfig({ AI_API_KEY: 'unknown-provider-key-1234567890' });
+  ok(!dc.ok && /AI_PROVIDER/.test(dc.error), 'unknown key format asks for AI_PROVIDER', dc);
+  ok(!dc.error.includes('unknown-provider-key'), 'unknown provider error does not echo the key', dc);
+  dc = I.loadConfig({ AI_API_KEY: 'short' });
+  ok(!dc.ok && /too short/.test(dc.error), 'short direct key rejected', dc);
+  dc = I.loadConfig({ AI_API_KEY: 'sk-bad\u00d8key-1234567890' });
+  ok(!dc.ok && /invalid characters/.test(dc.error), 'non-ASCII direct key rejected safely', dc);
+  ok(!dc.error.includes('sk-bad'), 'invalid direct key is not echoed', dc);
+  dc = I.loadConfig({ AI_API_KEY: OPENAI_KEY, AI_MODEL: 'bad model!' });
+  ok(!dc.ok && /AI_MODEL contains invalid characters/.test(dc.error), 'invalid direct model rejected', dc);
+  dc = I.loadConfig({ AI_API_KEY: 'custom-fake-key-1234567890', AI_BASE_URL: 'https://ai.example.com/v1' });
+  ok(!dc.ok && /AI_MODEL is required/.test(dc.error), 'custom base URL requires AI_MODEL', dc);
+  dc = I.loadConfig({ AI_API_KEY: 'custom-fake-key-1234567890', AI_BASE_URL: 'http://127.0.0.1:9999/v1', AI_MODEL: 'my-model', VERCEL: '1' });
+  ok(!dc.ok && /localhost/.test(dc.error), 'Vercel rejects localhost AI_BASE_URL', dc);
+  dc = I.loadConfig({ AI_API_KEY: OPENAI_KEY, AI_BASE_URL: 'http://127.0.0.1:9999/v1', AI_MODEL: 'my-model', VERCEL: '1' });
+  ok(!dc.ok && /AI_BASE_URL/.test(dc.error) && /HTTPS/.test(dc.error), 'Vercel requires HTTPS for direct base URL override', dc);
+  dc = I.loadConfig({ AI_PROVIDER: 'unknown' });
+  ok(!dc.ok && /AI_PROVIDER is not recognized/.test(dc.error), 'unknown AI_PROVIDER is reported cleanly', dc);
+  dc = I.loadConfig({});
+  ok(!dc.ok && /AI_API_KEY/.test(dc.error) && dc.configured === false, 'empty env reports the direct Vercel setup message', dc);
+
+  console.log('\n== public AI status ==');
+  const statusOff = I.publicAiStatus({});
+  ok(statusOff.configured === false && /AI_API_KEY/.test(statusOff.message || '') && statusOff.provider === undefined, 'public AI status reports missing key without provider data', statusOff);
+  const statusGemini = I.publicAiStatus({ AI_API_KEY: GEMINI_KEY });
+  ok(statusGemini.configured === true && statusGemini.provider === 'gemini' && statusGemini.label === 'Gemini' && statusGemini.model === 'gemini-3.5-flash-lite', 'public AI status describes the configured provider and model', statusGemini);
+  ok(!JSON.stringify(statusGemini).includes(GEMINI_KEY), 'public AI status never includes the API key');
+  const statusAnthropic = I.publicAiStatus({ ANTHROPIC_API_KEY: ANTHROPIC_KEY });
+  ok(statusAnthropic.configured === true && statusAnthropic.provider === 'anthropic' && statusAnthropic.model === 'claude-haiku-5-5', 'public AI status supports provider key aliases', statusAnthropic);
+  const statusBroken = I.publicAiStatus({ AI_API_KEY: GEMINI_KEY, AI_PROVIDER: 'custom' });
+  ok(statusBroken.configured === false && /AI_MODEL/.test(statusBroken.message || '') && !JSON.stringify(statusBroken).includes(GEMINI_KEY), 'public AI status reports invalid direct config safely', statusBroken);
+
+  const statusHandler = require('../api/status.js');
+  function callStatus() {
+    const res = {
+      statusCode: 0,
+      headers: {},
+      body: null,
+      setHeader: function (key, value) { this.headers[String(key).toLowerCase()] = value; },
+      status: function (code) { this.statusCode = code; return this; },
+      json: function (body) { this.body = body; return this; },
+      end: function () {}
+    };
+    return statusHandler({ method: 'GET', headers: {} }, res).then(function () { return res; });
+  }
+  await withEnv({ AI_API_KEY: GEMINI_KEY }, async function () {
+    const res = await callStatus();
+    ok(res.statusCode === 200 && res.body.ai && res.body.ai.configured === true && res.body.ai.provider === 'gemini', 'api/status exposes public AI configuration', res.body && res.body.ai);
+    ok(!JSON.stringify(res.body).includes(GEMINI_KEY), 'api/status never leaks the AI key');
+  });
+  await withEnv({}, async function () {
+    const res = await callStatus();
+    ok(res.statusCode === 200 && res.body.ai && res.body.ai.configured === false && /AI_API_KEY/.test(res.body.ai.message || ''), 'api/status reports unconfigured AI safely', res.body && res.body.ai);
+  });
+
+  console.log('\n== direct AI requests ==');
+  await withEnv({ AI_API_KEY: GROQ_KEY }, async function () {
+    I.resetRateLimit();
+    const fenced = '```json\n' + JSON.stringify(REVIEW) + '\n```';
+    const calls = stubFetch(function () {
+      return Promise.resolve(upstream(200, {
+        model: 'openai/gpt-oss-120b',
+        choices: [{ message: { content: fenced } }]
+      }));
+    });
+    const r = await invoke({ body: PAYLOAD });
+    ok(r.status === 200, 'direct OpenAI-compatible review returns 200', r.raw);
+    ok(calls.length === 1 && calls[0].url === 'https://api.groq.com/openai/v1/chat/completions', 'Groq endpoint called once');
+    ok(calls[0].options.headers.Authorization === 'Bearer ' + GROQ_KEY, 'direct provider uses Bearer key');
+    ok(calls[0].json.model === 'openai/gpt-oss-120b' && calls[0].json.stream === false && calls[0].json.messages.length === 1, 'Groq GPT-OSS sends one combined user message');
+    ok(calls[0].json.reasoning_effort === 'low' && calls[0].json.include_reasoning === false && calls[0].json.max_completion_tokens === I.MAX_OUTPUT_TOKENS && calls[0].json.response_format.type === 'json_object', 'Groq GPT-OSS uses low reasoning, hidden reasoning, JSON mode and max_completion_tokens');
+    const sent = calls[0].json.messages[0].content;
+    ok(/untrusted data/i.test(sent), 'direct provider prompt marks inputs as untrusted');
+    ok(!sent.includes('jane@example.com') && !sent.includes('Jane Smith'), 'direct provider receives re-redacted text');
+    ok(sent.includes('[EMAIL]') && sent.includes('[NAME]'), 'redaction placeholders reached direct provider');
+    ok(r.body.review.score === 82 && r.body.review.decision === 'select' && r.body.review.summary === REVIEW.summary, 'direct AI review normalized');
+    ok(r.body.model === 'openai/gpt-oss-120b' && r.body.routedVia === '', 'direct AI metadata returned');
+    ok(!r.raw.includes(GROQ_KEY), 'direct AI key not echoed');
+  });
+
+  await withEnv({ AI_API_KEY: GEMINI_KEY }, async function () {
+    I.resetRateLimit();
+    const calls = stubFetch(function () {
+      return Promise.resolve(upstream(200, {
+        candidates: [{ content: { parts: [{ text: 'internal reasoning', thought: true }, { text: JSON.stringify(REVIEW) }] } }]
+      }));
+    });
+    const r = await invoke({ body: PAYLOAD });
+    ok(r.status === 200, 'Gemini review returns 200', r.raw);
+    ok(calls[0].url === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', 'Gemini endpoint includes model action', calls[0].url);
+    ok(calls[0].options.headers['x-goog-api-key'] === GEMINI_KEY && !calls[0].options.headers.Authorization, 'Gemini uses x-goog-api-key not Bearer');
+    ok(calls[0].json.systemInstruction.parts[0].text.includes('untrusted data'), 'Gemini system instruction carries review rules');
+    const gc = calls[0].json.generationConfig;
+    ok(gc.responseMimeType === 'application/json' && gc.maxOutputTokens === I.MAX_OUTPUT_TOKENS, 'Gemini requests JSON output with bounded tokens');
+    ok(!('temperature' in gc) && !gc.thinkingConfig, 'Gemini 3.5 Flash-Lite omits unsupported temperature and thinking config');
+    const sent = calls[0].json.contents[0].parts[0].text;
+    ok(!sent.includes('jane@example.com') && !sent.includes('Jane Smith') && sent.includes('[EMAIL]') && sent.includes('[NAME]'), 'Gemini receives re-redacted inputs');
+    ok(r.body.review.score === 82 && r.body.review.decision === 'select' && r.body.review.summary === REVIEW.summary, 'Gemini review normalized');
+    ok(r.body.review.missing_requirements[0].requirement === 'Kubernetes', 'Gemini skips thought parts and parses only final JSON');
+    ok(r.body.model === 'gemini-3.5-flash-lite' && !r.raw.includes(GEMINI_KEY), 'Gemini metadata returned without leaking key');
+  });
+  let flash25Config = I.loadConfig({ AI_API_KEY: GEMINI_KEY, AI_MODEL: 'gemini-2.5-flash' });
+  let flash25Request = I.buildDirectRequest(flash25Config, { jobDescription: 'JD', resumeText: 'RESUME' });
+  ok(flash25Request.body.generationConfig.thinkingConfig && flash25Request.body.generationConfig.thinkingConfig.thinkingBudget === 0, 'Gemini 2.5 Flash disables thinking so output is not truncated');
+  let proConfig = I.loadConfig({ AI_API_KEY: GEMINI_KEY, AI_MODEL: 'gemini-2.5-pro' });
+  let proRequest = I.buildDirectRequest(proConfig, { jobDescription: 'JD', resumeText: 'RESUME' });
+  ok(proRequest.body.generationConfig.maxOutputTokens === 8192 && !proRequest.body.generationConfig.thinkingConfig, 'Gemini 2.5 Pro leaves thinking enabled with a larger output cap');
+
+  let openaiRequest = I.buildDirectRequest(I.loadConfig({ AI_API_KEY: OPENAI_KEY }), { jobDescription: 'JD', resumeText: 'RESUME' });
+  ok(openaiRequest.body.model === 'gpt-6-luna' && openaiRequest.body.reasoning_effort === 'none' && openaiRequest.body.max_completion_tokens === I.MAX_OUTPUT_TOKENS && openaiRequest.body.messages[0].role === 'developer' && !('temperature' in openaiRequest.body) && !('max_tokens' in openaiRequest.body), 'OpenAI GPT-6 Luna uses developer role, no reasoning, max_completion_tokens and no temperature');
+  ok(I.supportsNoReasoningEffort('gpt-6-luna') && I.supportsNoReasoningEffort('openai/gpt-6-luna') && I.supportsNoReasoningEffort('gpt-5.2') && I.supportsNoReasoningEffort('gpt-5.4-mini') && !I.supportsNoReasoningEffort('gpt-5') && !I.supportsNoReasoningEffort('gpt-6-sol') && !I.supportsNoReasoningEffort('o3') && !I.supportsNoReasoningEffort('gpt-5.1-chat-latest') && !I.supportsNoReasoningEffort('gpt-5.4-pro'), 'reasoning_effort none only sent to compatible models');
+  let openaiReasoningRequest = I.buildDirectRequest(I.loadConfig({ AI_API_KEY: OPENAI_KEY, AI_MODEL: 'gpt-6-sol' }), { jobDescription: 'JD', resumeText: 'RESUME' });
+  ok(openaiReasoningRequest.body.messages[0].role === 'developer' && !('reasoning_effort' in openaiReasoningRequest.body) && openaiReasoningRequest.body.max_completion_tokens === I.LONG_MAX_OUTPUT_TOKENS && !('temperature' in openaiReasoningRequest.body), 'OpenAI models that reject none omit reasoning_effort and get a larger output cap');
+  let openaiLegacyRequest = I.buildDirectRequest(I.loadConfig({ AI_API_KEY: OPENAI_KEY, AI_MODEL: 'gpt-4.1-mini' }), { jobDescription: 'JD', resumeText: 'RESUME' });
+  ok(openaiLegacyRequest.body.messages[0].role === 'system' && openaiLegacyRequest.body.temperature === 0.2 && openaiLegacyRequest.body.max_tokens === I.MAX_OUTPUT_TOKENS && !('reasoning_effort' in openaiLegacyRequest.body), 'legacy OpenAI models keep system role, temperature and max_tokens');
+
+  let openrouterRequest = I.buildDirectRequest(I.loadConfig({ AI_API_KEY: OPENROUTER_KEY }), { jobDescription: 'JD', resumeText: 'RESUME' });
+  ok(openrouterRequest.body.model === 'openai/gpt-6-luna' && openrouterRequest.body.reasoning_effort === 'none' && openrouterRequest.body.max_completion_tokens === I.MAX_OUTPUT_TOKENS && openrouterRequest.body.messages[0].role === 'developer' && !('temperature' in openrouterRequest.body), 'OpenRouter GPT-6 Luna omits unsupported temperature and uses max_completion_tokens');
+  let openrouterReasoningRequest = I.buildDirectRequest(I.loadConfig({ AI_API_KEY: OPENROUTER_KEY, AI_MODEL: 'openai/gpt-6-sol' }), { jobDescription: 'JD', resumeText: 'RESUME' });
+  ok(openrouterReasoningRequest.body.messages[0].role === 'developer' && !('reasoning_effort' in openrouterReasoningRequest.body) && openrouterReasoningRequest.body.max_completion_tokens === I.LONG_MAX_OUTPUT_TOKENS, 'OpenRouter reasoning models that reject none omit reasoning_effort and get a larger output cap');
+
+  let deepseekRequest = I.buildDirectRequest(I.loadConfig({ AI_API_KEY: OPENAI_KEY, AI_PROVIDER: 'deepseek' }), { jobDescription: 'JD', resumeText: 'RESUME' });
+  ok(deepseekRequest.body.model === 'deepseek-flash' && deepseekRequest.body.thinking.type === 'disabled' && deepseekRequest.body.response_format.type === 'json_object' && deepseekRequest.body.messages[0].role === 'system' && deepseekRequest.body.max_tokens === I.MAX_OUTPUT_TOKENS, 'DeepSeek Flash disables thinking and requests JSON output');
+
+  await withEnv({ AI_API_KEY: ANTHROPIC_KEY }, async function () {
+    I.resetRateLimit();
+    const calls = stubFetch(function () {
+      return Promise.resolve(upstream(200, {
+        model: 'claude-haiku-5-5',
+        content: [{ type: 'text', text: JSON.stringify(REVIEW) }]
+      }));
+    });
+    const r = await invoke({ body: PAYLOAD });
+    ok(r.status === 200, 'Anthropic review returns 200', r.raw);
+    ok(calls[0].url === 'https://api.anthropic.com/v1/messages', 'Anthropic messages endpoint called');
+    ok(calls[0].options.headers['x-api-key'] === ANTHROPIC_KEY && calls[0].options.headers['anthropic-version'] === '2023-06-01' && !calls[0].options.headers.Authorization, 'Anthropic uses x-api-key and version header');
+    ok(calls[0].json.model === 'claude-haiku-5-5' && calls[0].json.max_tokens === I.MAX_OUTPUT_TOKENS && calls[0].json.system.includes('untrusted data'), 'Anthropic payload uses system prompt and bounded tokens');
+    ok(calls[0].json.thinking && calls[0].json.thinking.type === 'disabled' && !('temperature' in calls[0].json), 'Claude Haiku 5.5 disables adaptive thinking and omits temperature');
+    const sent = calls[0].json.messages[0].content;
+    ok(!sent.includes('jane@example.com') && !sent.includes('Jane Smith') && sent.includes('[EMAIL]') && sent.includes('[NAME]'), 'Anthropic receives re-redacted inputs');
+    ok(r.body.review.score === 82 && r.body.review.decision === 'select', 'Anthropic review normalized');
+    ok(r.body.model === 'claude-haiku-5-5' && !r.raw.includes(ANTHROPIC_KEY), 'Anthropic metadata returned without leaking key');
+  });
+
+  await withEnv({ AI_API_KEY: 'custom-fake-key-1234567890', AI_BASE_URL: 'https://ai.example.com/v1', AI_MODEL: 'custom-model' }, async function () {
+    I.resetRateLimit();
+    const calls = stubFetch(function () {
+      return Promise.resolve(upstream(200, { choices: [{ message: { content: JSON.stringify(REVIEW) } }] }));
+    });
+    const r = await invoke({ body: PAYLOAD });
+    ok(r.status === 200 && calls[0].url === 'https://ai.example.com/v1/chat/completions', 'custom OpenAI-compatible endpoint returns 200', r.raw);
+    ok(calls[0].json.model === 'custom-model' && calls[0].options.headers.Authorization === 'Bearer custom-fake-key-1234567890', 'custom endpoint uses configured model and key');
+  });
+
+  console.log('\n== direct AI failures ==');
+  async function expectDirectFailure(status, payload, expectedStatus, expectedCode, label) {
+    await withEnv({ AI_API_KEY: OPENAI_KEY }, async function () {
+      I.resetRateLimit();
+      stubFetch(function () { return Promise.resolve(upstream(status, payload)); });
+      const r = await invoke({ body: PAYLOAD });
+      ok(r.status === expectedStatus && r.body.code === expectedCode, label, r.body);
+      ok(!r.raw.includes(OPENAI_KEY), label + ' does not leak key');
+    });
+  }
+  await expectDirectFailure(401, { error: 'bad key' }, 503, 'AI_AUTH_FAILED', 'direct 401 maps to safe auth error');
+  await expectDirectFailure(429, { error: 'slow down' }, 429, 'AI_RATE_LIMITED', 'direct 429 maps to rate-limit error');
+  await expectDirectFailure(404, { error: 'model not found' }, 502, 'AI_UPSTREAM', 'direct 404 maps to model configuration error');
+  await expectDirectFailure(500, { error: 'upstream exploded' }, 502, 'AI_UPSTREAM', 'direct 500 maps to upstream error');
+  await expectDirectFailure(200, '<html>not json</html>', 502, 'AI_BAD_RESPONSE', 'direct non-JSON body rejected');
+  await expectDirectFailure(200, { choices: [{ message: { content: '{broken' } }] }, 502, 'AI_BAD_JSON', 'direct malformed review JSON rejected');
+  await expectDirectFailure(200, { choices: [{ message: { content: '' } }] }, 502, 'AI_EMPTY', 'direct empty response rejected');
+  await expectDirectFailure(200, { error: { message: 'bad request' } }, 502, 'AI_UPSTREAM', 'direct 200 error payload rejected');
+
+  await withEnv({ AI_API_KEY: OPENAI_KEY }, async function () {
+    I.resetRateLimit();
+    stubFetch(function () { return Promise.reject(new TypeError('network down')); });
+    const r = await invoke({ body: PAYLOAD });
+    ok(r.status === 502 && r.body.code === 'AI_UNREACHABLE', 'direct network failure maps to 502 unreachable', r.body);
+  });
+
+  await withEnv({ AI_API_KEY: OPENAI_KEY }, async function () {
+    I.resetRateLimit();
+    const r404 = await (async function () {
+      stubFetch(function () { return Promise.resolve(upstream(404, { error: 'no such model' })); });
+      return invoke({ body: PAYLOAD });
+    })();
+    ok(/AI_MODEL/.test(r404.body.error), 'direct 404 message points to AI_MODEL', r404.body);
+  });
 
   console.log('\n== Perchance successful review ==');
   await withEnv(PERCHANCE_ENV, async function () {

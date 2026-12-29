@@ -58,10 +58,18 @@
     zipFile: null,
     candidates: [],
     screened: false,
-    quickPass: null,
+    screenedJd: '',
     smtp: { configured: false, checked: false, message: '' },
+    ai: { configured: false, checked: false, provider: '', label: '', model: '', message: '' },
+    statusPromise: null,
+    aiBatch: null,
+    aiBatchSeq: 0,
     sending: false
   };
+
+  var AI_CONCURRENCY = 3;
+  var AI_REQUEST_TIMEOUT_MS = 65000;
+  var progressHideTimer = null;
 
   /* ------------------------------------------------------------------
      utilities
@@ -178,9 +186,71 @@
   function setProgress(p, label) {
     var bar = $('#zipProgress'), wrap = $('#zipBar');
     if (!bar) return;
+    if (progressHideTimer) { clearTimeout(progressHideTimer); progressHideTimer = null; }
     bar.hidden = false;
     wrap.style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + '%';
     if (label) $('#zipMeta').textContent = label;
+  }
+
+  function hideProgressLater(ms) {
+    if (progressHideTimer) clearTimeout(progressHideTimer);
+    progressHideTimer = setTimeout(function () {
+      progressHideTimer = null;
+      var bar = $('#zipProgress');
+      if (bar) bar.hidden = true;
+    }, ms || 900);
+  }
+
+  function aiFeatureEnabled() {
+    return !IS_LOCAL && !!global.ATS_PRIVACY;
+  }
+
+  function aiBatchRunning() {
+    return !!(state.aiBatch && state.aiBatch.running);
+  }
+
+  function aiConfigured() {
+    return !!(state.ai && state.ai.configured);
+  }
+
+  function aiDone(c) {
+    return !!(c && c.ai && c.ai.status === 'done');
+  }
+
+  function aiHasScore(c) {
+    return aiDone(c) && typeof c.ai.score === 'number' && isFinite(c.ai.score);
+  }
+
+  function displayScore(c) {
+    if (aiHasScore(c)) return Math.max(0, Math.min(100, Math.round(c.ai.score)));
+    return (c && typeof c.score === 'number' && isFinite(c.score)) ? c.score : 0;
+  }
+
+  function displayGrade(c) {
+    var s = displayScore(c);
+    return s >= 90 ? 'A' : s >= 80 ? 'B+' : s >= 70 ? 'B' : s >= 60 ? 'C' : s >= 45 ? 'D' : 'F';
+  }
+
+  function decisionFor(c, cutOff) {
+    if (aiDone(c) && (c.ai.decision === 'select' || c.ai.decision === 'reject')) return c.ai.decision;
+    return displayScore(c) >= cutOff ? 'select' : 'reject';
+  }
+
+  function sortCandidates() {
+    state.candidates.sort(function (a, b) {
+      return (displayScore(b) - displayScore(a)) || (b.score - a.score) || String(a.name).localeCompare(String(b.name));
+    });
+  }
+
+  function failedAiCount() {
+    return state.candidates.filter(function (c) { return c.ai && c.ai.status === 'error'; }).length;
+  }
+
+  function findCandidate(id) {
+    for (var i = 0; i < state.candidates.length; i++) {
+      if (state.candidates[i].id === id) return state.candidates[i];
+    }
+    return null;
   }
 
   function readZip(file) {
@@ -200,8 +270,11 @@
     }
     if (!fflate) { $('#bulkHint').textContent = 'fflate.js is missing from vendor/ — cannot read ZIP files.'; return; }
 
+    cancelAiBatch();
     state.screened = false;
+    state.screenedJd = '';
     state.candidates = [];
+    paintAiUi();
     setProgress(0.02, 'Opening ' + file.name + '…');
     $('#btnScreen').disabled = true;
 
@@ -253,7 +326,8 @@
               decision: null,
               locked: false,
               error: null,
-              words: rep.stats.words
+              words: rep.stats.words,
+              ai: null
             });
           })
           .catch(function (err) {
@@ -268,26 +342,36 @@
               decision: null,
               locked: false,
               error: (err && err.message) ? err.message : 'Unreadable file',
-              words: 0
+              words: 0,
+              ai: null
             });
           })
           .then(function () { i++; return next(); });
       }
 
       return next().then(function () {
-        state.candidates = results.sort(function (a, b) { return b.score - a.score; });
+        state.candidates = results;
+        sortCandidates();
         state.screened = true;
+        state.screenedJd = jd;
         state.zipFile = file;
         applyThreshold(true);
         $('#bulkHint').textContent = results.length + ' resume(s) screened' + (skipped.length ? ' · skipped ' + skipped.length + ' unsupported file(s)' : '') + '.';
         setProgress(1, 'Done — ' + results.length + ' resume(s)');
-        setTimeout(function () { $('#zipProgress').hidden = true; }, 900);
+        hideProgressLater(900);
         render();
         updateMailState();
-        state.quickPass = quickSemanticPass(jd, state.candidates);
+        // Provider AI owns the hint/progress UI when configured.
+        startBulkAi(jd);
       });
     }).catch(function (err) {
+      state.screened = false;
+      state.screenedJd = '';
+      state.candidates = [];
+      render();
+      updateMailState();
       setProgress(0, '');
+      if (progressHideTimer) { clearTimeout(progressHideTimer); progressHideTimer = null; }
       $('#zipProgress').hidden = true;
       $('#zipName').textContent = file.name;
       $('#zipMeta').textContent = 'Failed.';
@@ -298,122 +382,367 @@
   }
 
   /* ------------------------------------------------------------------
-     semantic upgrades (optional; only when the local MiniLM adapter exists)
+     provider AI batch (server-side key via /api/analyze)
      ------------------------------------------------------------------ */
 
-  function aiReady() {
-    var ai = global.ATS_AI;
-    return !!(ai && (typeof ai.embed === 'function' || typeof ai.embedBatch === 'function'));
+  var AI_FATAL_CODES = {
+    AI_NOT_CONFIGURED: 1,
+    AI_AUTH_FAILED: 1,
+    AI_RATE_LIMITED: 1,
+    JD_TOO_SHORT: 1,
+    JD_TOO_LONG: 1,
+    CROSS_ORIGIN: 1,
+    CONSENT_REQUIRED: 1
+  };
+
+  function retryableAiCount() {
+    return state.candidates.filter(function (c) {
+      return c.ai && c.ai.status === 'error' && c.ai.code !== 'RESUME_LIMIT';
+    }).length;
   }
 
-  function usableCandidates() {
-    return state.candidates.filter(function (c) { return c.rep && !c.error && c.rep.text; });
-  }
-
-  function marketDeepPass() {
-    var btn = $('#btnDeepPass');
-    if (!btn) return;
-    btn.hidden = !(state.screened && aiReady() && usableCandidates().length > 0);
-  }
-
-  function embedAll(texts) {
-    var ai = global.ATS_AI;
-    if (typeof ai.embedBatch === 'function') return Promise.resolve(ai.embedBatch(texts));
-    return Promise.all(texts.map(function (t) { return ai.embed(t); }));
-  }
-
-  // Cheap pass: one JD vector + one vector per resume refines the wording
-  // similarity without re-reading any file.
-  function quickSemanticPass(jd, candidates) {
-    if (!aiReady() || typeof E.applyDocSimilarity !== 'function') return Promise.resolve(false);
-    var usable = candidates.filter(function (c) {
-      return c.rep && !c.error && c.rep.text && !(c.rep.deep && c.rep.deep.available);
-    });
-    if (!usable.length) return Promise.resolve(false);
-    $('#bulkHint').textContent = 'Refining scores with local semantic similarity (' + usable.length + ' resumes)…';
-    var jdP = embedAll([jd]).then(function (v) { return v[0]; });
-    return jdP.then(function (jdVec) {
-      var idx = 0;
-      var chunkSize = 8;
-      function chunk() {
-        if (idx >= usable.length) return Promise.resolve();
-        var start = idx;
-        var batch = usable.slice(start, start + chunkSize);
-        idx = start + batch.length;
-        return embedAll(batch.map(function (c) { return c.rep.text; })).then(function (vecs) {
-          for (var i = 0; i < batch.length; i++) {
-            if (!vecs[i]) continue;
-            if (batch[i].rep.deep && batch[i].rep.deep.available) continue;
-            E.applyDocSimilarity(batch[i].rep, jdVec, vecs[i]);
-            batch[i].score = batch[i].rep.total;
-            batch[i].grade = batch[i].rep.grade;
-          }
-          setProgress(0.05 + (idx / usable.length) * 0.9, 'Semantic match ' + idx + ' of ' + usable.length);
-          return chunk();
-        });
-      }
-      return chunk();
-    }).then(function () {
-      state.candidates.sort(function (a, b) { return b.score - a.score; });
-      applyThreshold(false);
-      render();
-      updateMailState();
-      $('#bulkHint').textContent = state.candidates.length + ' resume(s) screened — quick semantic similarity applied.';
-      setProgress(1, 'Done — ' + state.candidates.length + ' resume(s)');
-      setTimeout(function () { $('#zipProgress').hidden = true; }, 900);
-      return true;
-    }).catch(function () {
-      return false;
-    });
-  }
-
-  // Full pass: KeyBERT-style keyphrases + requirement-sentence matching per
-  // resume. Slower, so it runs only when the recruiter asks for it.
-  $('#btnDeepPass').addEventListener('click', function () {
-    if (!state.screened || !aiReady() || typeof E.analyzeDeep !== 'function') {
-      $('#bulkHint').textContent = 'Semantic model unavailable — open this page over http://localhost:8787 or online to enable it.';
-      return;
+  function paintAiUi() {
+    var stop = $('#btnStopAi'), retry = $('#btnRetryAi');
+    var running = aiBatchRunning();
+    if (stop) stop.hidden = !running;
+    var n = retryableAiCount();
+    var sameJd = !!(state.screened && state.screenedJd === $('#bulkJd').value);
+    if (retry) {
+      retry.hidden = !(state.screened && !running && sameJd && n > 0);
+      retry.textContent = n > 0 ? 'Retry failed AI (' + n + ')' : 'Retry failed AI';
     }
-    var btn = this;
-    btn.disabled = true;
-    $('#bulkHint').textContent = 'Waiting for the quick semantic pass to finish…';
+    var actions = stop ? stop.parentNode : null;
+    if (actions && actions.classList && actions.classList.contains('bulk-ai-actions')) {
+      actions.hidden = !!stop.hidden && !!(!retry || retry.hidden);
+    }
+  }
 
-    // Let the background quick pass finish first, so a deep result is never
-    // overwritten by a late lexical-based score.
-    Promise.resolve(state.quickPass).catch(function () {}).then(function () {
-      var jd = $('#bulkJd').value;
-      var usable = usableCandidates();
-      if (!usable.length) { btn.disabled = false; marketDeepPass(); return; }
-      $('#zipProgress').hidden = false;
-      var i = 0;
-      function next() {
-        if (i >= usable.length) return Promise.resolve();
-        var c = usable[i];
-        setProgress(0.02 + (i / usable.length) * 0.96, 'Deep analysis ' + (i + 1) + ' of ' + usable.length + ' — ' + c.fileName);
-        return E.analyzeDeep(jd, c.rep.text, c.rep._meta || { kind: 'text' }, { lite: true })
-          .then(function (rep) {
-            c.rep = rep;
-            c.score = rep.total;
-            c.grade = rep.grade;
-          })
-          .catch(function () { /* keep the previous score */ })
-          .then(function () { i++; return next(); });
+  function checkAiStatus(force) {
+    if (!aiFeatureEnabled()) return Promise.resolve(state.ai);
+    if (force || !state.statusPromise) {
+      var p = fetch(API + '/api/status', { method: 'GET', cache: 'no-store' })
+        .then(function (r) {
+          return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, body: j }; });
+        })
+        .then(function (res) {
+          var ai = res.body && res.body.ai;
+          if (!res.ok || !ai || typeof ai !== 'object') throw new Error('AI status missing');
+          return {
+            checked: true,
+            configured: !!ai.configured,
+            provider: ai.provider || '',
+            label: ai.label || '',
+            model: ai.model || '',
+            message: ai.message || ''
+          };
+        })
+        .catch(function () {
+          return {
+            checked: true,
+            configured: false,
+            provider: '',
+            label: '',
+            model: '',
+            message: 'Could not check AI configuration. Bulk screening uses local ATS scores.'
+          };
+        })
+        .then(function (ai) {
+          if (state.statusPromise === p) {
+            state.ai = ai;
+            paintAiUi();
+          }
+          return ai;
+        });
+      state.statusPromise = p;
+    }
+    return state.statusPromise;
+  }
+
+  function abortAiControllers(batch) {
+    var controllers = (batch && batch.controllers) || {};
+    Object.keys(controllers).forEach(function (id) {
+      try { controllers[id].abort(); } catch (e) {}
+    });
+    if (batch) batch.controllers = {};
+  }
+
+  // Invalidates any in-flight screening/retry and sends pending candidates back
+  // to their local ATS scores. Completed AI results are kept.
+  function cancelAiBatch() {
+    state.aiBatchSeq++;
+    var batch = state.aiBatch;
+    state.aiBatch = null;
+    if (batch) {
+      batch.running = false;
+      abortAiControllers(batch);
+    }
+    state.candidates.forEach(function (c) {
+      if (c.ai && c.ai.status === 'pending') c.ai = null;
+    });
+    paintAiUi();
+  }
+
+  // Local JD precheck mirrors api/analyze.js. Returns true when AI has taken
+  // ownership of the hint/progress UI, so the quick local pass can stand down.
+  function startBulkAi(jd) {
+    if (!aiFeatureEnabled()) { paintAiUi(); return false; }
+    var usable = state.candidates.filter(function (c) { return c.rep && !c.error && c.rep.text; });
+    if (!usable.length) { paintAiUi(); return false; }
+
+    var jdText = String(jd || '').trim();
+    if (jdText.length < 20 || jdText.length > 12000) {
+      paintAiUi();
+      $('#bulkHint').textContent = 'AI skipped: job description must be 20–12,000 characters. Showing local ATS scores.';
+      return true;
+    }
+    if (!usable.some(function (c) { return !c.ai; })) { paintAiUi(); return true; }
+
+    var runId = ++state.aiBatchSeq;
+    var batch = {
+      id: runId,
+      jd: jd,
+      started: true,
+      running: true,
+      phase: 'status',
+      cursor: 0,
+      active: 0,
+      finished: 0,
+      total: 0,
+      ok: 0,
+      fail: 0,
+      queue: [],
+      controllers: {},
+      fatal: null
+    };
+    state.aiBatch = batch;
+    paintAiUi();
+    $('#bulkHint').textContent = 'Checking AI configuration…';
+
+    checkAiStatus(false).then(function (ai) {
+      if (runId !== state.aiBatchSeq || state.aiBatch !== batch || !batch.running) return;
+      if (!ai || !ai.configured) {
+        state.aiBatch = null;
+        paintAiUi();
+        $('#bulkHint').textContent = 'AI analysis is not configured — showing local ATS scores.';
+        return;
       }
-      $('#bulkHint').textContent = 'Running deep semantic analysis locally — the first run loads the MiniLM and cross-encoder models.';
-      next().then(function () {
-        state.candidates.sort(function (a, b) { return b.score - a.score; });
+
+      var queue = [];
+      usable.forEach(function (c) {
+        if (c.ai) return;
+        var text = String(c.rep.text || '');
+        if (text.length < 40 || text.length > 16000) {
+          c.ai = {
+            status: 'error',
+            code: 'RESUME_LIMIT',
+            error: 'Resume text is ' + text.length + ' characters; AI analysis needs 40–16,000 characters. Local ATS score is shown.',
+            score: null,
+            decision: ''
+          };
+        } else {
+          c.ai = { status: 'pending', score: null, decision: '' };
+          queue.push(c);
+        }
+      });
+
+      batch.queue = queue;
+      batch.total = queue.length;
+      batch.cursor = 0;
+      batch.phase = 'run';
+      if (!queue.length) {
+        state.aiBatch = null;
+        sortCandidates();
         applyThreshold(false);
         render();
         updateMailState();
-        $('#bulkHint').textContent = 'Deep semantic analysis complete for ' + usable.length + ' resume(s).';
-        setProgress(1, 'Done — deep analysis');
-        setTimeout(function () { $('#zipProgress').hidden = true; }, 900);
-      }).then(function () {
-        btn.disabled = false;
-        marketDeepPass();
-      });
+        paintAiUi();
+        $('#bulkHint').textContent = 'AI skipped: every readable resume is outside the 40–16,000 character AI limit. Showing local ATS scores.';
+        return;
+      }
+
+      sortCandidates();
+      applyThreshold(false);
+      render();
+      updateMailState();
+      paintAiUi();
+      setProgress(0, 'AI analyzing ' + queue.length + ' resume(s)…');
+      pumpAiBatch(batch);
     });
-  });
+    return true;
+  }
+
+  function retryFailedAi() {
+    if (!state.screened || aiBatchRunning() || !aiFeatureEnabled()) return;
+    if (!retryableAiCount()) return;
+    state.candidates.forEach(function (c) {
+      if (c.ai && c.ai.status === 'error' && c.ai.code !== 'RESUME_LIMIT') c.ai = null;
+    });
+    sortCandidates();
+    applyThreshold(false);
+    render();
+    updateMailState();
+    if (!startBulkAi(state.screenedJd)) paintAiUi();
+  }
+
+  function pumpAiBatch(batch) {
+    if (state.aiBatch !== batch || !batch.running || batch.fatal) return;
+    while (batch.active < AI_CONCURRENCY && batch.cursor < batch.queue.length) {
+      launchAiRequest(batch, batch.queue[batch.cursor++]);
+    }
+    if (batch.active === 0 && batch.finished >= batch.total) finishAiBatch(batch);
+  }
+
+  function launchAiRequest(batch, c) {
+    if (state.aiBatch !== batch || !batch.running || batch.fatal) return;
+    batch.active++;
+    c.ai = { status: 'pending', score: null, decision: '' };
+
+    var controller = null;
+    try { controller = new AbortController(); } catch (e) {}
+    if (controller) batch.controllers[c.id] = controller;
+
+    var timedOut = false;
+    var timeoutId = setTimeout(function () {
+      timedOut = true;
+      if (controller) { try { controller.abort(); } catch (e) {} }
+    }, AI_REQUEST_TIMEOUT_MS);
+
+    function isCurrent() {
+      return state.aiBatch === batch && batch.running && batch.id === state.aiBatchSeq;
+    }
+    function settle() {
+      clearTimeout(timeoutId);
+      delete batch.controllers[c.id];
+      if (!isCurrent()) return;
+      batch.active = Math.max(0, batch.active - 1);
+      batch.finished++;
+      pumpAiBatch(batch);
+    }
+
+    var payload;
+    try {
+      if (!global.ATS_PRIVACY || typeof global.ATS_PRIVACY.redactBundle !== 'function') {
+        throw new Error('Privacy redaction is not available, so nothing was sent.');
+      }
+      var redacted = global.ATS_PRIVACY.redactBundle(batch.jd, c.rep.text);
+      payload = {
+        jobDescription: redacted.jobDescription,
+        resumeText: redacted.resumeText,
+        consent: true
+      };
+    } catch (e) {
+      c.ai = { status: 'error', code: 'CLIENT_ERROR', error: (e && e.message) || 'Could not prepare a redacted request.' };
+      batch.fail++;
+      batch.finished++;
+      batch.active = Math.max(0, batch.active - 1);
+      delete batch.controllers[c.id];
+      clearTimeout(timeoutId);
+      render();
+      updateMailState();
+      paintAiUi();
+      return;
+    }
+
+    fetch(API + '/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller ? controller.signal : undefined
+    }).then(function (res) {
+      return res.json().catch(function () { return null; }).then(function (body) {
+        if (!res.ok) {
+          var err = new Error((body && body.error) || ('AI analysis failed (HTTP ' + res.status + ').'));
+          err.code = body && body.code;
+          err.status = res.status;
+          throw err;
+        }
+        if (!body || !body.review) {
+          var bad = new Error('AI analysis returned an unexpected response.');
+          bad.code = 'AI_BAD_RESPONSE';
+          throw bad;
+        }
+        return body;
+      });
+    }).then(function (data) {
+      if (!isCurrent()) return;
+      var review = data.review || {};
+      var score = (typeof review.score === 'number' && isFinite(review.score))
+        ? Math.max(0, Math.min(100, Math.round(review.score))) : null;
+      var decision = (review.decision === 'select' || review.decision === 'reject') ? review.decision : '';
+      c.ai = {
+        status: 'done',
+        score: score,
+        decision: decision,
+        review: review,
+        model: data.model || '',
+        routedVia: data.routedVia || ''
+      };
+      batch.ok++;
+      sortCandidates();
+      applyThreshold(false);
+      render();
+      updateMailState();
+      paintAiUi();
+      setProgress((batch.finished + 1) / batch.total, 'AI analysis ' + (batch.finished + 1) + ' of ' + batch.total + ' done');
+    }).catch(function (err) {
+      if (!isCurrent()) return;
+      var code = timedOut ? 'AI_TIMEOUT'
+        : ((err && err.code) || (err && err.name === 'AbortError' ? 'AI_ABORTED' : 'AI_ERROR'));
+      var message = timedOut
+        ? 'AI analysis timed out after ' + Math.round(AI_REQUEST_TIMEOUT_MS / 1000) + ' seconds.'
+        : ((err && err.message) || 'AI analysis failed.');
+      c.ai = { status: 'error', code: code, error: message };
+
+      if (AI_FATAL_CODES[code]) {
+        // Auth/config/rate-limit problems will affect every remaining request.
+        batch.fatal = { code: code, message: message };
+        batch.fail++;
+        state.candidates.forEach(function (other) {
+          if (other !== c && other.ai && other.ai.status === 'pending') {
+            other.ai = { status: 'error', code: code, error: message + ' Local ATS score is shown.' };
+          }
+        });
+        abortAiControllers(batch);
+        batch.running = false;
+        batch.active = 0;
+        finishAiBatch(batch);
+        return;
+      }
+
+      batch.fail++;
+      render();
+      updateMailState();
+      paintAiUi();
+      setProgress((batch.finished + 1) / batch.total, 'AI analysis ' + (batch.finished + 1) + ' of ' + batch.total + ' done');
+    }).then(settle, settle);
+  }
+
+  function finishAiBatch(batch) {
+    batch.running = false;
+    batch.controllers = {};
+    sortCandidates();
+    applyThreshold(false);
+    render();
+    updateMailState();
+    paintAiUi();
+
+    var skipped = state.candidates.filter(function (c) { return c.ai && c.ai.code === 'RESUME_LIMIT'; }).length;
+    var retryable = retryableAiCount();
+    var hint;
+    if (batch.fatal) {
+      setProgress(1, 'AI stopped — local scores shown');
+      hint = 'AI stopped: ' + batch.fatal.message
+        + (batch.ok ? ' ' + batch.ok + ' of ' + batch.total + ' resume(s) scored before stopping.' : '')
+        + ' Local ATS scores are shown where AI failed.';
+    } else {
+      setProgress(1, 'AI analysis complete');
+      hint = 'AI analysis finished for ' + batch.ok + ' of ' + batch.total + ' resume(s)'
+        + (retryable ? ' · ' + retryable + ' failed — use Retry failed AI' : '')
+        + (skipped ? ' · ' + skipped + ' skipped by length' : '') + '.';
+    }
+    $('#bulkHint').textContent = hint;
+    hideProgressLater(1400);
+  }
 
   /* ------------------------------------------------------------------
      decision + rendering
@@ -425,7 +754,7 @@
     var t = threshold();
     state.candidates.forEach(function (c) {
       if (c.locked && !force) return;
-      c.decision = c.score >= t ? 'select' : 'reject';
+      c.decision = decisionFor(c, t);
       if (force) c.locked = false;
     });
     updateCounts();
@@ -455,13 +784,31 @@
       var tier = c.rep.shortlist.tier || 'hold';
       meta.push('<span class="mini-chip ' + tier + '">' + esc(c.rep.shortlist.label) + '</span>');
     }
+    if (c.ai && c.ai.status === 'done') {
+      if (c.ai.decision === 'select' || c.ai.decision === 'reject') {
+        meta.push('<span class="mini-chip ai-chip ' + (c.ai.decision === 'select' ? 'ok' : 'bad') + '">AI ' + c.ai.decision + '</span>');
+      } else {
+        meta.push('<span class="mini-chip ai-chip">AI reviewed</span>');
+      }
+      if (aiHasScore(c)) meta.push('<span class="mini-chip" title="Local ATS score">local ' + c.score + '</span>');
+    } else if (c.ai && c.ai.status === 'pending') {
+      meta.push('<span class="mini-chip ai-chip">AI pending</span>');
+    } else if (c.ai && c.ai.status === 'error') {
+      var aiLabel = c.ai.code === 'RESUME_LIMIT' ? 'AI skipped: length' : 'AI failed';
+      meta.push('<span class="mini-chip ai-chip bad" title="' + esc(c.ai.error || '') + '">' + aiLabel + '</span>');
+    }
     if (c.error) meta.push('<span class="mini-chip bad">' + esc(c.error) + '</span>');
     if (c.locked) meta.push('<span class="mini-chip">manual</span>');
 
+    var cardScore = displayScore(c);
+    var scoreSrc = aiHasScore(c) ? 'AI score' : 'local score';
     return '<div class="card" draggable="true" data-id="' + c.id + '">'
       + '<div class="card-top">'
       + '<div><div class="card-name">' + esc(c.name) + '</div><div class="card-sub">' + esc(c.fileName) + '</div></div>'
-      + '<span class="score-badge ' + scoreClass(c.score) + '">' + c.score + '</span>'
+      + '<div class="score-wrap' + (aiHasScore(c) ? ' ai' : '') + '">'
+      + '<span class="score-src">' + scoreSrc + '</span>'
+      + '<span class="score-badge ' + scoreClass(cardScore) + '">' + cardScore + '</span>'
+      + '</div>'
       + '</div>'
       + '<div class="card-meta">' + meta.join('') + '</div>'
       + (missing.length ? '<div class="card-meta">' + missing.map(function (m) { return '<span class="mini-chip bad">' + esc(m) + '</span>'; }).join('') + '</div>' : '')
@@ -483,7 +830,7 @@
       $('#laneReject').innerHTML = '<div class="lane-empty">Screen some resumes to get started.</div>';
       $('#countSelect').textContent = '0';
       $('#countReject').textContent = '0';
-      marketDeepPass();
+      paintAiUi();
       return;
     }
     board.hidden = false;
@@ -498,8 +845,11 @@
     updateCounts();
 
     var avg = state.candidates.length
-      ? Math.round(state.candidates.reduce(function (a, c) { return a + c.score; }, 0) / state.candidates.length) : 0;
+      ? Math.round(state.candidates.reduce(function (a, c) { return a + displayScore(c); }, 0) / state.candidates.length) : 0;
     var noMail = state.candidates.filter(function (c) { return !isEmail(c.email); }).length;
+    var readable = state.candidates.filter(function (c) { return c.rep && !c.error && c.rep.text; }).length;
+    var aiScored = state.candidates.filter(aiHasScore).length;
+    var aiRelevant = !!(state.aiBatch && state.aiBatch.started) || state.candidates.some(function (c) { return !!c.ai; });
     var sum = $('#bulkSummary');
     sum.hidden = false;
     sum.innerHTML = ''
@@ -507,8 +857,9 @@
       + '<div><b>' + sel.length + '</b><span>Selected</span></div>'
       + '<div><b>' + rej.length + '</b><span>Rejected</span></div>'
       + '<div><b>' + avg + '</b><span>Avg score</span></div>'
+      + (aiRelevant ? '<div><b>' + aiScored + '/' + readable + '</b><span>AI scored</span></div>' : '')
       + '<div><b>' + noMail + '</b><span>No email</span></div>';
-    marketDeepPass();
+    paintAiUi();
   }
 
   /* ------------------------------------------------------------------
@@ -537,8 +888,8 @@
       company: m.company || '',
       sender: m.sender || 'Recruitment Team',
       hr_email: m.email || '',
-      score: c ? String(c.score) : '',
-      grade: c ? c.grade : ''
+      score: c ? String(displayScore(c)) : '',
+      grade: c ? displayGrade(c) : ''
     };
     return String(tpl).replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, function (all, key) {
       var k = key.toLowerCase();
@@ -583,9 +934,31 @@
   }
   function closeModal() { $('#modalRoot').innerHTML = ''; }
 
+  function candidateAiHtml(c) {
+    if (!c.ai) return '';
+    if (c.ai.status === 'pending') {
+      return '<div class="ai-review" data-ai-pending="1" role="status" aria-live="polite">'
+        + '<div class="ai-review-head"><div><span class="ai-badge">AI analysis</span><h3>AI analysis in progress…</h3></div><span class="muted tiny">Working…</span></div>'
+        + '<p class="ai-review-summary">Waiting for the configured AI provider. The local ATS report below is already complete.</p></div>';
+    }
+    if (c.ai.status === 'error') {
+      return '<div class="ai-review" data-ai-error="1" role="alert">'
+        + '<div class="ai-review-head"><div><span class="ai-badge">AI analysis</span><h3>AI analysis not available</h3></div><span class="muted tiny">Not scored</span></div>'
+        + '<p class="ai-error">' + esc(c.ai.error || 'AI analysis failed.') + '</p>'
+        + '<p class="muted small">The local ATS report below is shown for reference.</p></div>';
+    }
+    if (E && typeof E.renderAiReview === 'function') {
+      return E.renderAiReview({ review: c.ai.review, model: c.ai.model, routedVia: c.ai.routedVia });
+    }
+    return '';
+  }
+
   function openDetails(c) {
     if (!c.rep) { openModal('<h3>' + esc(c.name) + '</h3><p class="muted">' + esc(c.error || 'No report available.') + '</p>'); return; }
-    var modal = openModal('<h3>' + esc(c.name) + '</h3><p class="muted small" style="margin-bottom:14px">' + esc(c.fileName) + ' · ' + esc(c.email || 'no email') + '</p><div id="modalReport"></div>');
+    var aiHtml = candidateAiHtml(c);
+    var modal = openModal('<h3>' + esc(c.name) + '</h3><p class="muted small" style="margin-bottom:14px">' + esc(c.fileName) + ' · ' + esc(c.email || 'no email') + '</p>'
+      + (aiHtml ? '<div style="margin-bottom:16px">' + aiHtml + '</div>' : '')
+      + '<div class="block"><h4>Local ATS analysis <span class="rule"></span></h4><div id="modalReport"></div></div>');
     modal.querySelector('#modalReport').innerHTML = E.renderReport(c.rep, c.fileName);
     var ring = modal.querySelector('.ring-fill');
     if (ring) ring.style.strokeDashoffset = ring.getAttribute('data-target');
@@ -666,7 +1039,7 @@
     $('#btnSendSmtp').disabled = usable.length === 0 || !state.smtp.configured || state.sending;
     $('#btnSendSmtp').title = state.smtp.configured
       ? 'Send through ' + (state.smtp.mode || 'the configured email service')
-      : (IS_LOCAL ? 'Add SMTP settings to .env and run start-email-server.bat' : 'Add BREVO_API_KEY in Vercel Environment Variables, then redeploy');
+      : 'Email sending is unavailable right now';
 
     // Tell the user exactly why the send button is still grey.
     var reason = $('#sendReason');
@@ -677,9 +1050,7 @@
       msg = 'Screen resumes first, then this button turns on.';
       cls = 'note';
     } else if (!state.smtp.configured) {
-      msg = IS_LOCAL
-        ? 'Email not ready: run start-email-server.bat (local mail server).'
-        : 'Email not ready: add BREVO_API_KEY in Vercel, then redeploy.';
+      msg = 'Email sending is unavailable right now.';
       cls = 'note';
     } else {
       msg = 'Ready — click “Send outcome emails”.';
@@ -691,10 +1062,15 @@
 
   function resetBulk() {
     // Stop anything still running from the previous screen.
+    cancelAiBatch();
     state.zipFile = null;
     state.candidates = [];
     state.screened = false;
+    state.screenedJd = '';
     state.sending = false;
+    state.statusPromise = null;
+    state.ai = { configured: false, checked: false, provider: '', label: '', model: '', message: '' };
+    if (progressHideTimer) { clearTimeout(progressHideTimer); progressHideTimer = null; }
 
     // ZIP: clear the picker, the file card and the progress bar.
     $('#zipFile').value = '';
@@ -718,7 +1094,9 @@
     // Lists, summary and counts.
     render();
     updateMailState();
+    paintAiUi();
     $('#bulkHint').textContent = 'Add the job description and a ZIP of resumes.';
+    if (aiFeatureEnabled()) checkAiStatus(false);
   }
 
   function checkSmtp() {
@@ -749,32 +1127,13 @@
 
   function paintSmtp() {
     var el = $('#smtpStatus');
-    var ban = $('#serverBanner');
     if (!el) return;
     if (state.smtp.configured) {
       el.innerHTML = '<span style="color:var(--ok);font-weight:600">Email ready</span>'
         + (state.smtp.from ? ' — sender: ' + esc(state.smtp.from) : '')
         + (state.smtp.dryRun ? ' <span style="color:var(--warn)">(DRY RUN — no mail leaves)</span>' : '') + '.';
-      ban.innerHTML = '';
-      ban.className = 'note';
     } else {
-      el.innerHTML = '<span style="color:var(--ink-faint)">Email: ' + esc(state.smtp.message || 'not configured') + '</span>';
-      if (IS_LOCAL) {
-        ban.innerHTML =
-          '<b>Email server is not running.</b> Open this folder and run <b>start-email-server.bat</b> once — it leaves a small window open while you send.<br>'
-          + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check server again</button>';
-      } else {
-        ban.innerHTML =
-          '<b>Email sending is not configured yet.</b> Add <b>BREVO_API_KEY</b> in Vercel Environment Variables (Project Settings → Environment Variables → Production), then <b>Redeploy</b>.<br>'
-          + 'Also add <b>BREVO_SENDER_EMAIL</b> (verified in Brevo) and optionally <b>BREVO_SENDER_NAME</b>, then redeploy.<br>'
-          + 'You can still use <b>Build .eml files (ZIP)</b> with no setup.<br>'
-          + '<button class="ghost" id="btnRetrySmtp" type="button" style="margin-top:6px">Check again</button>';
-      }
-      ban.className = 'note';
-      ban.querySelector('#btnRetrySmtp').addEventListener('click', function () {
-        state.smtp.checked = false;
-        checkSmtp();
-      });
+      el.innerHTML = '';
     }
     updateMailState();
   }
@@ -783,7 +1142,7 @@
     var q = buildQueue().filter(function (m) { return isEmail(m.to); });
     if (!q.length) { alert('No candidate has a valid email address, so there is nothing to build.'); return; }
     var files = {};
-    var csv = ['decision,file,name,email,score,grade,subject'];
+    var csv = ['decision,file,name,email,score,grade,ai_score,ai_decision,ai_status,subject'];
     var used = {};
     q.forEach(function (m) {
       var dir = m.decision === 'select' ? 'selected' : 'rejected';
@@ -792,7 +1151,14 @@
       else used[dir + '/' + stem] = 1;
       var path = dir + '/' + stem + '.eml';
       files[path] = fflate.strToU8(buildEml(m.to, m.subject, m.body));
-      var row = [m.decision, m.candidate.fileName, m.candidate.name, m.to, m.candidate.score, m.candidate.grade, m.subject];
+      var c = m.candidate;
+      var row = [
+        m.decision, c.fileName, c.name, m.to, displayScore(c), displayGrade(c),
+        aiHasScore(c) ? c.ai.score : '',
+        aiDone(c) ? (c.ai.decision || '') : '',
+        c.ai ? c.ai.status : 'local',
+        m.subject
+      ];
       csv.push(row.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(','));
     });
     files['queue.csv'] = fflate.strToU8(csv.join('\r\n'));
@@ -895,11 +1261,15 @@
   }
 
   function exportCsv() {
-    var rows = [['decision', 'recommendation', 'name', 'email', 'score', 'grade', 'must_evidence', 'file', 'missing_keywords']];
+    var rows = [['decision', 'recommendation', 'name', 'email', 'score', 'grade', 'ai_status', 'ai_score', 'ai_decision', 'ai_error', 'must_evidence', 'file', 'missing_keywords']];
     state.candidates.forEach(function (c) {
       var sl = c.rep && c.rep.shortlist ? c.rep.shortlist : null;
       rows.push([
-        c.decision, sl ? sl.label : '', c.name, c.email, c.score, c.grade,
+        c.decision, sl ? sl.label : '', c.name, c.email, displayScore(c), displayGrade(c),
+        c.ai ? c.ai.status : 'local',
+        aiHasScore(c) ? c.ai.score : '',
+        aiDone(c) ? (c.ai.decision || '') : '',
+        c.ai && c.ai.error ? c.ai.error : '',
         sl ? sl.mustHave.matched + '/' + sl.mustHave.total : '', c.fileName,
         c.rep ? c.rep.keywords.missing.map(function (k) { return k.term; }).join(' | ') : ''
       ]);
@@ -937,28 +1307,57 @@
   });
 
   function acceptZip(file) {
+    cancelAiBatch();
     state.zipFile = file;
     state.screened = false;
+    state.screenedJd = '';
     state.candidates = [];
     $('#zipInfo').hidden = false;
     $('#zipName').textContent = file.name;
     $('#zipMeta').textContent = (file.size / 1024).toFixed(0) + ' KB · ready';
     $('#bulkHint').textContent = 'Click “Screen all resumes”.';
     $('#btnScreen').disabled = false;
+    $('#zipProgress').hidden = true;
     render();
     updateMailState();
+    paintAiUi();
   }
 
   $('#btnClearZip').addEventListener('click', function () {
-    state.zipFile = null; state.candidates = []; state.screened = false;
+    cancelAiBatch();
+    state.zipFile = null;
+    state.candidates = [];
+    state.screened = false;
+    state.screenedJd = '';
     elZipInput.value = '';
     $('#zipInfo').hidden = true;
+    $('#zipName').textContent = '—';
+    $('#zipMeta').textContent = '—';
+    $('#zipProgress').hidden = true;
+    $('#zipBar').style.width = '0%';
+    $('#btnScreen').disabled = true;
+    $('#bulkHint').textContent = 'Add the job description and a ZIP of resumes.';
     render();
     updateMailState();
+    paintAiUi();
   });
 
   $('#btnScreen').addEventListener('click', function () {
     if (state.zipFile) screenZip(state.zipFile);
+  });
+
+  $('#btnStopAi').addEventListener('click', function () {
+    if (!aiBatchRunning()) return;
+    cancelAiBatch();
+    render();
+    updateMailState();
+    setProgress(1, 'AI analysis stopped');
+    hideProgressLater(1200);
+    $('#bulkHint').textContent = 'AI analysis stopped — local ATS scores are shown where AI did not finish.';
+  });
+
+  $('#btnRetryAi').addEventListener('click', function () {
+    retryFailedAi();
   });
 
   $('#threshold').addEventListener('input', function () {
@@ -969,7 +1368,18 @@
 
   $('#bulkJd').addEventListener('input', function () {
     saveLS(LS.jd, this.value);
-    if (state.screened) $('#bulkHint').textContent = 'Job description changed — click “Screen all resumes” to re-score everything.';
+    if (!state.screened) return;
+    if (aiBatchRunning()) {
+      cancelAiBatch();
+      render();
+      updateMailState();
+      if (progressHideTimer) { clearTimeout(progressHideTimer); progressHideTimer = null; }
+      $('#zipProgress').hidden = true;
+      $('#bulkHint').textContent = 'AI analysis stopped because the job description changed — click “Screen all resumes” to re-score everything.';
+    } else {
+      paintAiUi();
+      $('#bulkHint').textContent = 'Job description changed — click “Screen all resumes” to re-score everything.';
+    }
   });
 
 
@@ -993,7 +1403,7 @@
       else if (act === 'mail') openMailPreview(c);
     });
 
-    lane.addEventListener('dragover', function (e) { e.preventDefault(); lane.style.background = '#f4f6ff'; });
+    lane.addEventListener('dragover', function (e) { e.preventDefault(); lane.style.background = 'var(--brand-soft)'; });
     lane.addEventListener('dragleave', function () { lane.style.background = ''; });
     lane.addEventListener('drop', function (e) {
       e.preventDefault();
@@ -1064,6 +1474,7 @@
       // starting start-email-server.bat while the page is open takes effect.
       state.smtp.checked = false;
       checkSmtp();
+      if (aiFeatureEnabled()) checkAiStatus(true);
     }
   };
 
