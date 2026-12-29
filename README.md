@@ -1,14 +1,13 @@
 # ATS Resume Checker — Office Use (100% free)
 
-Screen resumes against a job description without uploading anything by default. Local scoring and semantic analysis run in the browser; there are no accounts and no cloud storage. Optional AI screening runs automatically when you click **Analyze resume** and sends only a redacted copy of the existing JD and resume to your configured external AI endpoint.
+Screen resumes against a job description without uploading anything by default. Local ATS scoring runs in the browser; there are no accounts and no cloud storage. When you add an AI provider key to Vercel Environment Variables, both **Analyze resume** (Single check) and **Screen all resumes** (Bulk screen) also run AI analysis on redacted copies and return an AI score, SELECT/REJECT decision, and supporting reasons.
 
 ## What it does
 
 - **Single check:** paste a job description + one resume (PDF/DOCX/TXT) → score out of 100 with grade, missing/matched keywords, section & format warnings, and exactly what an ATS extracts.
 - **Screening recommendation:** an evidence-backed **Shortlist / Review / Do not shortlist yet** result with must-have gates and quoted resume lines. It always requires human review — no automatic rejection.
-- **Deep semantic analysis:** tick the box to run MiniLM embeddings plus a small ms-marco cross-encoder locally — KeyBERT-style keyphrases, structured requirement parsing, and sentence-by-sentence evidence reranking catch paraphrases a keyword check misses. Optional and slower; works over `localhost`/hosted URLs (not `file://`).
-- **Optional AI screening:** click **Analyze resume** with the JD and resume already entered. The app automatically sends a redacted copy of those inputs to your configured external AI endpoint (a Perchance API or a FreeLLMAPI gateway) and shows an AI match score (0–100), a **SELECT / REJECT** decision, and supporting reasons above the local results. The local ATS analysis stays below for reference. AI output can be wrong, so verify the evidence before deciding. Setup is optional; the core app works without it.
-- **Bulk screen:** drop a ZIP of many resumes → each is scored and sorted into **Selected** (above cut-off) / **Rejected** lanes. Move cards manually or drag them between lanes. Adjust the cut-off slider; non-manual candidates re-sort live. A quick semantic pass refines scores automatically, and a **Deep semantic pass** button runs the full analysis on demand.
+- **AI resume analysis:** works in both modes with one server-side API key in Vercel Environment Variables (no gateway or localhost service needed). In **Single check**, click **Analyze resume** with the JD and resume already entered; the AI match score (0–100), **SELECT / REJECT** decision, and supporting reasons appear above the local result. In **Bulk screen**, AI analysis starts automatically after local screening for every readable resume: the AI score and decision drive the lanes, sorting, summary, CSV, and email score/grade fields, while local scores remain as fallback/reference. Only redacted copies are sent. AI output can be wrong, so verify the evidence before deciding. Setup is optional; the core app works without it.
+- **Bulk screen:** drop a ZIP of many resumes → each is scored and sorted into **Selected** / **Rejected** lanes. Move cards manually or drag them between lanes. Adjust the cut-off slider; non-manual candidates re-sort live. With provider AI configured, bulk runs up to 3 AI requests at a time, with **Stop AI analysis** and **Retry failed AI** controls.
 - **Outcome emails:** generate one ready-to-send `.eml` per candidate (`selected/` / `rejected/`) plus a `queue.csv` — zero setup. Or connect your office SMTP and send them all from inside the app.
 - **Export:** shortlist CSV.
 
@@ -19,12 +18,12 @@ The total is 100 points across five sub-scores:
 | Sub-score | Weight | What it measures |
 |-----------|-------:|------------------|
 | Keyword & skills match | 30 | Dictionary + O*NET software terms, certifications, acronyms and posting phrases found in the resume (required terms weigh more than "nice to have") |
-| Requirement match | 20 | Sentence-level meaning: structured requirement lines from the posting vs resume bullets. Lexical word overlap by default; MiniLM cosine similarity plus ms-marco cross-encoder evidence reranking in the deep pass |
+| Requirement match | 20 | Sentence-level matching: structured requirement lines from the posting vs resume bullets using lexical word overlap and synonym normalization |
 | Experience match | 25 | Years vs the posting's minimum, seniority, domain and job-title alignment |
 | Sections & contact | 15 | Standard headings plus email, phone, LinkedIn, location, metrics and action verbs |
 | Format safety | 10 | Parser hazards: scanned PDFs, columns, tables, exotic bullets, keyword stuffing |
 
-Scores stay deterministic and offline; the semantic pass only runs when requested (or in bulk) and degrades gracefully when the model cannot load.
+Local scores stay deterministic and offline. When a provider AI key is configured, AI analysis adds an AI score and SELECT/REJECT verdict on top of the local report; without a key, local scores remain available.
 
 ---
 
@@ -78,46 +77,47 @@ Double-click **`Open ATS Checker.bat`** — it opens the checker in your browser
 
 Or run separately:
 - `start-email-server.bat` — starts the local mail server (`http://127.0.0.1:8787`)
-- `index.html` — open in your browser directly (offline scoring only; deep semantic analysis and external AI screening need the local server or hosted URL)
+- `index.html` — open in your browser directly (offline local scoring only; AI analysis needs the local server or hosted URL)
 
-### Optional — AI screening (Perchance API or FreeLLMAPI)
+### Optional — AI resume analysis (Vercel API key)
 
-Core checking stays local. AI screening is optional setup: when an endpoint is configured, clicking **Analyze resume** in **Single check** automatically requests an AI score and select/reject decision for the JD and resume already entered (no extra input boxes). `/api/analyze` supports two providers: **Perchance API** is used when `PERCHANCE_API_URL`/`PERCHANCE_API_KEY` are set; otherwise **FreeLLMAPI** is used as the fallback. Neither is required for the core app.
+Core checking stays local. AI analysis is optional setup: when a provider key is configured on the server, **Analyze resume** in **Single check** and **Screen all resumes** in **Bulk screen** both request AI scores and select/reject decisions for the entered JD and resumes (no extra input boxes or consent checkbox). Bulk only sends resumes that pass local parsing and the 40–16,000 character AI limit.
 
-**Option A — Perchance API (preferred when configured):**
+**Recommended setup — one key in Vercel:**
 
-1. Run your Perchance API service and expose it over public HTTPS (or use `http://127.0.0.1:8790` for local testing only). Copy its API key from the Perchance API's `.env` once into an environment variable. Never paste it into chat, source files, or commits.
-2. Configure these variables in `.env` (local `node server.js`) or in Vercel → Project Settings → Environment Variables for all environments, then redeploy:
+1. Get an API key from Gemini, OpenAI, OpenRouter, Groq, Anthropic, or DeepSeek. Never paste it into chat, source files, or commits.
+2. In Vercel → Project Settings → Environment Variables, add `AI_API_KEY` for Production, Preview, and Development, then redeploy. The provider is auto-detected from the key prefix:
 
-```
-PERCHANCE_API_URL=https://your-perchance-api.example.com
-PERCHANCE_API_KEY=...
-PERCHANCE_TIMEOUT_MS=50000
-```
-
-- `PERCHANCE_API_URL` must be the public HTTPS base URL of your Perchance API (`.../v1/generate` is also accepted), **not** a URL containing the API key. `PERCHANCE_TIMEOUT_MS` is optional, clamped to 1000–55000 ms (default 50000).
-- **Vercel cannot reach `localhost`.** A `trycloudflare.com` quick tunnel works only while that tunnel process stays running; its URL changes when restarted, so use a permanent public host or named tunnel for production.
-- The Perchance API must be reachable from Vercel's servers, and `PERCHANCE_API_KEY` must match the key in the Perchance API's `.env`.
-
-**Option B — FreeLLMAPI (fallback when Perchance is not configured):**
-
-1. Create a fresh FreeLLMAPI unified key and configure your provider key inside your FreeLLMAPI gateway. The key must be ASCII and start with `freellmapi-`.
-2. Configure:
+| Key prefix | Provider | Default model | Optional override |
+|---|---|---|---|
+| `AIza...` | Gemini | `gemini-3.5-flash-lite` | `AI_MODEL=...` |
+| `sk-...` | OpenAI | `gpt-6-luna` | `AI_MODEL=...` |
+| `sk-or-...` | OpenRouter | `openai/gpt-6-luna` | `AI_MODEL=...` |
+| `gsk_...` | Groq | `openai/gpt-oss-120b` | `AI_MODEL=...` |
+| `sk-ant-...` | Anthropic | `claude-haiku-5-5` | `AI_MODEL=...` |
 
 ```
-FREELLMAPI_API_KEY=freellmapi-...
-FREELLMAPI_BASE_URL=https://your-public-gateway.example.com/v1
-FREELLMAPI_MODEL=auto
-FREELLMAPI_TIMEOUT_MS=50000
+AI_API_KEY=your-api-key
+# Optional:
+# AI_PROVIDER=openai       # gemini | openai | openrouter | groq | deepseek | anthropic | custom
+# AI_MODEL=gpt-6-luna
+# AI_TIMEOUT_MS=50000      # clamped to 1000–55000 ms
 ```
 
-- `FREELLMAPI_BASE_URL` must be the public base URL of your FreeLLMAPI gateway, **not** a URL containing the API key. Locally, a gateway on the same PC may use `http://127.0.0.1:3001/v1`.
-- **Vercel cannot reach `localhost`.** A gateway running on your office PC is not reachable from Vercel; use a publicly reachable HTTPS gateway URL.
-- `FREELLMAPI_MODEL` is optional (`auto` by default). `FREELLMAPI_TIMEOUT_MS` is optional, clamped to 1000–55000 ms.
+- DeepSeek keys also start with `sk-`, so set `AI_PROVIDER=deepseek` (default model `deepseek-flash`, optional `AI_MODEL=...`) to use DeepSeek.
+- Provider-specific names also work instead of `AI_API_KEY`: `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`.
+- For another OpenAI-compatible provider, set `AI_API_KEY`, `AI_BASE_URL=https://your-provider.example.com/v1`, and `AI_MODEL=your-model-name`. `AI_BASE_URL` must be public HTTPS on Vercel.
+- No gateway, localhost service, or extra URL variable is required for the direct providers above. The key stays server-side in `/api/analyze` and never reaches the browser.
 
-3. Open the app over `http://127.0.0.1:8787/` or your hosted URL. In **Single check**, add the JD and resume, then click **Analyze resume**. The local report appears immediately and the AI score/decision card loads above it (usually 10–25 seconds). No extra AI input boxes or consent step are needed.
+**Legacy fallbacks:** if no direct AI config exists, `/api/analyze` still accepts the earlier Perchance (`PERCHANCE_API_URL` + `PERCHANCE_API_KEY`) and FreeLLMAPI (`FREELLMAPI_API_KEY` + `FREELLMAPI_BASE_URL`) configurations. These require publicly reachable HTTPS URLs on Vercel; localhost/quick tunnels do not work there. See `.env.example` for the variable names.
 
-**What is redacted:** emails, phone numbers, URLs/domains, handles, and the likely top resume name are replaced with bracketed placeholders in the browser and again on the server before forwarding. Redaction is best-effort: company names, addresses, unusual names, and other identifying details can remain, so remove sensitive details from your source text before clicking **Analyze resume**. Only the same-origin browser UI can call `/api/analyze`; requests are not logged by the app, but your configured endpoint (the Perchance API — which in turn sends it to the Perchance AI generator — or your FreeLLMAPI gateway/provider) receives the redacted text. The server applies a best-effort limit of 12 external AI requests per 10 minutes per IP. The AI result provides the headline AI score and SELECT/REJECT recommendation; the local ATS analysis below remains available for reference and detail. Offline `file://` mode and deployments without `PERCHANCE_*`/`FREELLMAPI_*` variables do not send anything to an external AI endpoint.
+3. Open the app over `http://127.0.0.1:8787/` or your hosted URL.
+   - **Single check:** add the JD and resume, then click **Analyze resume**. The local report appears immediately and the AI score/decision card loads above it (usually 10–25 seconds).
+   - **Bulk screen:** open **Bulk screen & email**, add the JD and ZIP, then click **Screen all resumes**. Local screening appears first, then AI analysis runs automatically at up to 3 concurrent requests. When each result lands, the candidate's AI score, verdict, lane, and summary update; **Stop AI analysis** cancels the batch and pending candidates fall back to local scores, while **Retry failed AI** retries errors (except resumes outside the length limit). The note near the button shows whether AI is on and which provider/model is active.
+   - Bulk AI rules: JD must be 20–12,000 characters; resumes outside 40–16,000 characters are skipped by length with their local score kept; fatal provider errors (`AI_CONFIG`, auth, rate-limit) stop the remaining queue with a clear message. The shortlist cut-off still applies to local/pending scores, and manual lane moves stay locked.
+   - The AI result provides the headline AI score and SELECT/REJECT recommendation; local ATS detail remains available below it and in the details modal. The local improvement suggestions and keyword gaps stay in the local report.
+
+**What is redacted:** emails, phone numbers, URLs/domains, handles, and the likely top resume name are replaced with bracketed placeholders in the browser and again on the server before forwarding. Redaction is best-effort: company names, addresses, unusual names, and other identifying details can remain, so remove sensitive details from your source text before clicking **Analyze resume** or screening a ZIP. Only the same-origin browser UI can call `/api/analyze`; requests are not logged by the app, but your configured AI provider receives the redacted text. The server applies a best-effort in-memory limit of **120 external AI requests per 10 minutes per IP** (bulk sends one request per readable resume, so a single large ZIP can reach the cap; the batch stops and reports the rate limit, and you can retry later). Offline `file://` mode and deployments without a direct key or legacy endpoint do not send anything to an external AI provider.
 
 ---
 
@@ -152,8 +152,8 @@ These are saved automatically in your browser (localStorage) and persist across 
 
 | Task | Steps |
 |------|-------|
-| **Single check** | Paste JD → upload one PDF/DOCX/TXT → Analyze → view score + missing keywords |
-| **Bulk screen** | Switch to "Bulk screen & email" tab → paste JD → drop a ZIP of resumes → Screen all → Selected/Rejected lanes |
+| **Single check** | Paste JD → upload one PDF/DOCX/TXT → Analyze → view score + missing keywords; AI auto-runs when configured |
+| **Bulk screen** | Switch to "Bulk screen & email" tab → paste JD → drop a ZIP of resumes → Screen all → Selected/Rejected lanes; AI auto-runs when configured, with Stop/Retry controls |
 | **Override a decision** | Click "Move to selected/rejected" on any card, or drag cards between lanes |
 | **Send emails** | Bulk: "Send outcome emails". Single: after Analyze, use "Email this candidate". Or "Build .eml files (ZIP)" for drafts |
 | **Export list** | "Export shortlist CSV" |
@@ -162,7 +162,7 @@ These are saved automatically in your browser (localStorage) and persist across 
 
 ## Deploy to Vercel (share one URL with HR)
 
-The app is a static site plus three serverless functions (`api/status`, `api/send`, `api/analyze`). Once hosted, HR just opens the URL — no install, no `.bat`, no Smart App Control errors, and resume ZIPs are still parsed **in the browser** (nothing is uploaded to a server). External AI screening runs automatically on **Analyze resume** in Single check only when the optional `PERCHANCE_*` or `FREELLMAPI_*` variables below are configured; offline `file://` mode stays local.
+The app is a static site plus three serverless functions (`api/status`, `api/send`, `api/analyze`). Once hosted, HR just opens the URL — no install, no `.bat`, no Smart App Control errors, and resume ZIPs are still parsed **in the browser** (nothing is uploaded to a server). AI analysis runs automatically in **Single check** (on Analyze) and **Bulk screen** (after Screen all) once `AI_API_KEY` (or a legacy provider configuration) is set in Vercel; `/api/status` reports only whether AI is configured plus provider/model, never the key. Offline `file://` mode stays local.
 
 ### 1. Deploy
 
@@ -209,22 +209,33 @@ SMTP_FROM   = HR Team <hr@yourcompany.com>
 
 Optional: `DRY_RUN=true` to rehearse (nothing actually sent). Set `DRY_RUN=false` when ready.
 
-**Optional AI screening — Perchance API (preferred when set):**
+**AI analysis — one provider key in Vercel (recommended):**
 ```
-PERCHANCE_API_URL    = https://your-perchance-api.example.com
-PERCHANCE_API_KEY    = your-perchance-api-key
-PERCHANCE_TIMEOUT_MS = 50000
+AI_API_KEY     = your-ai-provider-api-key
+# Optional:
+# AI_PROVIDER  = openai        # gemini | openai | openrouter | groq | deepseek | anthropic | custom
+# AI_MODEL     = gpt-6-luna
+# AI_TIMEOUT_MS = 50000
+# For another OpenAI-compatible provider:
+# AI_BASE_URL  = https://your-provider.example.com/v1
+# AI_MODEL     = your-model-name
 ```
-`PERCHANCE_API_URL` must be reachable from Vercel over **HTTPS** — `http://localhost:8790` will not work there. Use the public URL of your Perchance API (for example a Cloudflare named tunnel or any host that runs the Perchance API server), and set `PERCHANCE_API_KEY` to the same key configured in that server's `.env`. A `trycloudflare.com` quick tunnel only works while that tunnel process is running and its URL changes on restart. Perchance takes priority over FreeLLMAPI whenever it is configured.
+`AI_API_KEY` is auto-detected by prefix: `AIza...` → Gemini, `sk-...` → OpenAI, `sk-or-...` → OpenRouter, `gsk_...` → Groq, `sk-ant-...` → Anthropic. DeepSeek keys also start with `sk-`, so set `AI_PROVIDER=deepseek`. Default models are `gemini-3.5-flash-lite`, `gpt-6-luna`, `openai/gpt-6-luna`, `openai/gpt-oss-120b`, `deepseek-flash`, and `claude-haiku-5-5`. `AI_TIMEOUT_MS` is clamped to 1000–55000 ms (default 50000). The key is used only by the server-side `/api/analyze` function and is never sent to the browser. `AI_BASE_URL` must be public HTTPS on Vercel.
 
-**Optional AI screening — FreeLLMAPI (fallback when Perchance is not set):**
+Provider-specific aliases also work: `GEMINI_API_KEY`/`GOOGLE_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`.
+
+**Legacy fallbacks (optional, only when no direct AI key is set):**
 ```
-FREELLMAPI_API_KEY    = freellmapi-xxxxxxxxxxxxxxxx
-FREELLMAPI_BASE_URL   = https://your-public-gateway.example.com/v1
-FREELLMAPI_MODEL      = auto
-FREELLMAPI_TIMEOUT_MS = 50000
+# Perchance API — requires a public HTTPS URL reachable from Vercel:
+# PERCHANCE_API_URL    = https://your-perchance-api.example.com
+# PERCHANCE_API_KEY    = your-perchance-api-key
+
+# FreeLLMAPI gateway — requires a public HTTPS URL reachable from Vercel:
+# FREELLMAPI_API_KEY    = freellmapi-xxxxxxxxxxxxxxxx
+# FREELLMAPI_BASE_URL   = https://your-public-gateway.example.com/v1
+# FREELLMAPI_MODEL      = auto
 ```
-`FREELLMAPI_BASE_URL` must be reachable from Vercel over **HTTPS** — `http://localhost:3001/v1` will not work there. Configure provider keys inside your FreeLLMAPI gateway. The key must be ASCII and start with `freellmapi-`; create a fresh key if the currently copied value is invalid. Without any of these variables the app still works normally and the external AI button shows a configuration message.
+Vercel cannot reach `http://localhost:8790` or `http://localhost:3001/v1`; quick tunnels must stay running and change URL when restarted. Without any direct key or legacy configuration the app still works normally and the AI card shows a configuration message while the local report loads.
 
 Redeploy after changing variables.
 
@@ -247,11 +258,10 @@ Edit `index.html` title/header, then in the app click **Edit email templates** t
 ## What works without any setup
 
 - ✅ Single resume check (PDF/DOCX/TXT)
-- ✅ Bulk ZIP screening
-- ✅ Deep semantic analysis over `http://127.0.0.1:8787` or a hosted URL (uses the vendored MiniLM + ms-marco cross-encoder models; `file://` falls back to offline scoring)
+- ✅ Bulk ZIP screening (local scoring, lanes, manual overrides, CSV/EML export)
 - ✅ `.eml` email draft export (open in Outlook/Mail/Gmail drafts)
 - ✅ CSV export
-- External AI screening: optional setup; runs automatically on **Analyze resume** in Single check when the `PERCHANCE_*` environment variables (or the `FREELLMAPI_*` fallback) documented above are configured
+- AI resume analysis: optional setup; runs automatically on **Analyze resume** in Single check and after **Screen all resumes** in Bulk screen when `AI_API_KEY` (or a legacy Perchance/FreeLLMAPI configuration) is set as documented above
 - ❌ Real email sending via SMTP (needs `.env` + `start-email-server.bat`)
 
 ---
@@ -264,15 +274,15 @@ PDF (selectable text — scanned PDFs are flagged), DOCX, TXT/MD. Legacy `.doc`,
 
 ## Privacy
 
-By default, everything runs in this browser tab. Resume/JD parsing, scoring, bulk screening, and the local MiniLM/ms-marco semantic pass happen in the browser. In local mode, the only network activity is the optional local mail server (`127.0.0.1:8787`) when you choose to send email.
+By default, everything runs in this browser tab. Resume/JD parsing, local scoring, and bulk screening happen in the browser. In local mode, the only network activity is the optional local mail server (`127.0.0.1:8787`) when you choose to send email.
 
-**External AI screening is the only feature that can send resume/JD text off your device.** When an AI endpoint is configured, clicking **Analyze resume** in **Single check** automatically builds a redacted copy of the JD and resume already entered and posts it to `/api/analyze`; there are no separate AI input boxes or consent checkbox. The server re-redacts the inputs before forwarding them to your configured endpoint (the Perchance API, which passes it to the Perchance AI generator, or your FreeLLMAPI gateway). Redaction is best-effort and may miss company names, addresses, unusual names, or other identifying details, so remove sensitive details from your source text before analyzing. Offline `file://` mode and deployments without an AI endpoint configured do not forward text to an external AI. AI output (score, select/reject decision, and reasons) can be wrong, is subject to your endpoint/provider's privacy terms, and should be checked against the quoted evidence before a hiring decision; the local analysis is shown below for reference. The app does not log these requests.
+**AI resume analysis is the only feature that can send resume/JD text off your device.** When an AI provider key is configured, **Analyze resume** in **Single check** builds a redacted copy of the JD and resume and posts it to `/api/analyze`. In **Bulk screen**, **Screen all resumes** first scores locally, then automatically queues one `/api/analyze` request per readable resume (up to 3 at a time) with redacted JD and resume text; resumes outside 40–16,000 characters are skipped and keep local scores. There are no separate AI input boxes or consent checkbox. The server re-redacts the inputs before forwarding them to your configured AI provider (Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Anthropic, or a custom OpenAI-compatible endpoint; legacy Perchance/FreeLLMAPI if used). The API key stays in server-side environment variables. Redaction is best-effort and may miss company names, addresses, unusual names, or other identifying details, so remove sensitive details from your source text before analyzing or screening a ZIP. Offline `file://` mode and deployments without an AI provider configured do not forward text to an external AI. AI output (score, select/reject decision, and reasons) can be wrong, is subject to your provider's privacy terms, and should be checked against the quoted evidence before a hiring decision; the local analysis stays available below it and in the details modal. The app does not log these requests.
 
 ---
 
 ## Tech
 
-PDF.js + Mammoth.js + fflate + compromise, all vendored locally under `vendor/`. The optional semantic pass uses transformers.js with vendored `Xenova/all-MiniLM-L6-v2` embeddings (~23 MB) and `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder reranking (~23 MB) under `vendor/models/`; inference is in-browser WASM and no text or model traffic leaves the machine. The skill taxonomy at `data/onet-skills.js` is generated from the O*NET 31.0 Software Skills list (see attribution below).
+PDF.js + Mammoth.js + fflate + compromise, all vendored locally under `vendor/`. The skill taxonomy at `data/onet-skills.js` is generated from the O*NET 31.0 Software Skills list (see attribution below).
 
 ---
 
@@ -284,8 +294,6 @@ PDF.js + Mammoth.js + fflate + compromise, all vendored locally under `vendor/`.
 node tools/build-onet-skills.mjs "path/to/db_31_0_text/Software Skills.txt"
 ```
 
-`vendor/models/Xenova/all-MiniLM-L6-v2` is converted from `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0). `vendor/models/Xenova/ms-marco-MiniLM-L-6-v2` is converted from `cross-encoder/ms-marco-MiniLM-L6-v2` (Apache-2.0); see the vendored `MODEL_CARD.md`.
-
 ---
 
 ## Files included
@@ -294,16 +302,17 @@ node tools/build-onet-skills.mjs "path/to/db_31_0_text/Software Skills.txt"
 |------|---------|
 | `index.html` | Single-page UI |
 | `app.css` | Styling |
-| `app.js` | Scoring engine + single-check UI + local semantic pass + automatic AI score/decision card |
-| `bulk.js` | Bulk ZIP screening, lanes, manual override, emails, quick/deep semantic passes |
+| `app.js` | Scoring engine + single-check UI + automatic AI analysis card |
+| `bulk.js` | Bulk ZIP screening, lanes, manual override, emails, provider AI batch (concurrency 3, Stop/Retry, AI-aware CSV/EML) |
 | `privacy.js` | Best-effort contact/name redaction shared by the browser and `/api/analyze` |
-| `api/analyze.js` | Same-origin serverless proxy for optional external AI screening (Perchance API or FreeLLMAPI) |
-| `server.js` | Local mail bridge + static server + local `/api/analyze` route (`127.0.0.1:8787`) |
+| `api/analyze.js` | Same-origin serverless AI proxy using `AI_API_KEY` (Gemini/OpenAI/OpenRouter/Groq/DeepSeek/Anthropic/custom) with legacy Perchance/FreeLLMAPI fallbacks, 120-request rate limit, and safe `publicAiStatus()` |
+| `api/status.js` | Email readiness plus safe public AI configuration state (no key) |
+| `server.js` | Local mail bridge + static server + local `/api/analyze` and `/api/status` routes (`127.0.0.1:8787`) |
 | `start-email-server.bat` | Starts mail server + installs nodemailer once |
 | `Open ATS Checker.bat` | Starts the local server and opens `http://127.0.0.1:8787/` |
 | `data/onet-skills.js` | Generated O*NET 31.0 software/skill taxonomy |
 | `tools/build-onet-skills.mjs` | Regenerates the taxonomy from the O*NET text file |
-| `.env.example` | Email + optional external AI config template (copy to `.env`) |
+| `.env.example` | Email + optional AI provider config template (copy to `.env` or Vercel Environment Variables) |
 | `package.json` | Node dependencies (nodemailer) |
-| `vendor/` | PDF.js, Mammoth.js, fflate, compromise, transformers.js + MiniLM / ms-marco models |
-| `test/` | 134 engine checks + 120 privacy/API checks + sample resumes/ZIP (`npm test`) |
+| `vendor/` | PDF.js, Mammoth.js, fflate, compromise |
+| `test/` | 119 engine checks + 221 privacy/API checks + sample resumes/ZIP (`npm test`) |

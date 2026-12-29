@@ -1,7 +1,8 @@
 /* =====================================================================
    ATS Resume Checker — scoring engine + UI
-   No network calls. No dependencies beyond the two vendored parsers
-   (PDF.js for PDFs, Mammoth.js for DOCX) loaded from ./vendor.
+   Local scoring runs in the browser. Online single-check AI analysis
+   posts a redacted copy to same-origin /api/analyze.
+   No dependencies beyond the vendored parsers loaded from ./vendor.
    ===================================================================== */
 (function (global) {
   'use strict';
@@ -550,9 +551,8 @@
     return true;
   }
 
-  // Candidate keyphrases for KeyBERT-style ranking: contiguous runs of content
-  // words (split by stopwords and punctuation), 1–3 words long. Pure
-  // statistics here; the embedding pass ranks them later.
+  // Candidate keyphrases: contiguous runs of content words (split by
+  // stopwords and punctuation), 1–3 words long, ranked by posting frequency.
   function keyphraseCandidates(text, limit) {
     var segs = String(text || '').split(/[.,;:!?()\[\]{}\n\r\t|·•]+/);
     var totalSegs = segs.length || 1;
@@ -611,54 +611,6 @@
     return parts.length ? parts : [s];
   }
 
-  function cosineSim(a, b) {
-    if (!a || !b || !a.length || !b.length) return 0;
-    var n = Math.min(a.length, b.length);
-    var dot = 0, na = 0, nb = 0;
-    for (var i = 0; i < n; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
-    if (!na || !nb) return 0;
-    return dot / (Math.sqrt(na) * Math.sqrt(nb));
-  }
-
-  // Maximal Marginal Relevance selection, matching KeyBERT's default
-  // (use_mmr=True, diversity≈0.5). Keeps keyphrases relevant to the document
-  // while avoiding near-duplicates.
-  function mmrSelect(candVectors, docVector, topN, diversity) {
-    candVectors = candVectors || [];
-    if (!candVectors.length) return [];
-    var n = candVectors.length;
-    var docSim = candVectors.map(function (v) { return cosineSim(v, docVector); });
-    var pair = Object.create(null);
-    function simPair(i, j) {
-      var key = i < j ? i + ':' + j : j + ':' + i;
-      if (pair[key] == null) pair[key] = cosineSim(candVectors[i], candVectors[j]);
-      return pair[key];
-    }
-    var used = Object.create(null);
-    var first = 0;
-    for (var i = 1; i < n; i++) if (docSim[i] > docSim[first]) first = i;
-    var chosen = [first];
-    used[first] = 1;
-    var div = diversity == null ? 0.5 : diversity;
-    while (chosen.length < Math.min(topN || 10, n)) {
-      var best = -1, bestScore = -Infinity;
-      for (var c = 0; c < n; c++) {
-        if (used[c]) continue;
-        var maxSel = 0;
-        for (var s = 0; s < chosen.length; s++) maxSel = Math.max(maxSel, simPair(c, chosen[s]));
-        var score = (1 - div) * docSim[c] - div * maxSel;
-        if (score > bestScore) { bestScore = score; best = c; }
-      }
-      if (best < 0) break;
-      used[best] = 1;
-      chosen.push(best);
-    }
-    return chosen.map(function (idx) { return { index: idx, sim: docSim[idx] }; });
-  }
-
-  // Plain TF cosine similarity between two texts, on stemmed content words.
-  // A provider-agnostic, dependency-free proxy for "does this resume talk about
-  // the same things as the job posting" — works fully offline.
   function canonicalToken(w) {
     var grp = SYN_INDEX[w];
     return (grp && grp[0]) || w;
@@ -666,7 +618,7 @@
 
   // Map a token to the registry's canonical skill when it is a known alias
   // (html5 -> html, apis -> rest_api, js -> javascript). This keeps lexical
-  // requirement matching honest across product spellings without embeddings.
+  // requirement matching honest across product spellings.
   function canonicalSkillToken(tok) {
     var raw = String(tok || '');
     var st = stem(raw);
@@ -677,7 +629,7 @@
 
   // Synonym-normalised TF-IDF cosine between two texts. Mapping tokens to a
   // canonical synonym first means "JS react" and "JavaScript react" score as a
-  // match. Offline, dependency-free — a lexical-semantic proxy for meaning.
+  // match. Offline and dependency-free.
   function textSimilarity(aText, bText) {
     var toks = function (t) {
       return words(t).map(stem).map(canonicalToken).filter(function (w) {
@@ -920,9 +872,9 @@
         // OCR seam: if the PDF has no usable text layer and the page supplies an
         // ocrPdf(pdf, opts) adapter (e.g. Tesseract.js rendering pages to canvas),
         // use it. Nothing is bundled, so privacy/offline stays intact.
-        var ai = global.ATS_AI;
-        if (looksScanned && ai && typeof ai.ocrPdf === 'function') {
-          return Promise.resolve(ai.ocrPdf(pdf, { numPages: numPages })).then(function (ocrText) {
+        var ocr = global.ATS_OCR;
+        if (looksScanned && ocr && typeof ocr.ocrPdf === 'function') {
+          return Promise.resolve(ocr.ocrPdf(pdf, { numPages: numPages })).then(function (ocrText) {
             if (ocrText && String(ocrText).replace(/\s/g, '').length > chars) {
               var cleaned = cleanExtractedText(String(ocrText));
               result.text = cleaned;
@@ -1233,7 +1185,7 @@
     // 4d. Statistical keyphrases taken from the posting's own requirement
     // wording. This catches requirements that are not in any dictionary
     // ("shared services centre", "month-end close") while staying fully
-    // deterministic. The semantic pass later re-ranks these with embeddings.
+    // deterministic.
     var jobTitle = extractJobTitle(scopeText || jdText);
     var titleTokens = words(jobTitle).filter(function (w) { return w.length > 3 && !STOP.has(w); }).map(stem);
     var phraseCtx = { companyNames: companyNames, titleTokens: titleTokens };
@@ -1743,8 +1695,7 @@
 
   // Lexical meaning matching: compare requirement sentences against the
   // resume's own sentences. Coverage = share of a requirement's content
-  // tokens that appear anywhere in the resume. This is the synchronous
-  // fallback; analyzeDeep replaces it with embedding similarity.
+  // tokens that appear anywhere in the resume.
   function buildMeaning(jdText, resumeText, opts) {
     opts = opts || {};
     var jdKeywords = opts.jdKeywords || extractJdKeywordsCached(jdText);
@@ -1829,7 +1780,7 @@
     };
   }
 
-  // Shared keyword ledger used by both sync and deep paths.
+  // Shared keyword ledger used by requirement matching and keyword extraction.
   function keywordHit(kw, resumeNorm, resumeTokens) {
     for (var a = 0; a < kw.aliases.length; a++) {
       if (hasPhrase(resumeTokens, kw.aliases[a])) return true;
@@ -2450,16 +2401,6 @@
         detail: 'The only unmatched required terms are general skills (' + requiredMissing.map(function (k) { return k.term; }).join(', ') + '). Add one concrete bullet showing them in action rather than listing them alone.'
       });
     }
-    if (rep.meaning && rep.meaning.source === 'embeddings' && rep.meaning.reqCov < 0.6) {
-      var missUnits = rep.meaning.units.filter(function (u) { return u.status === 'missing'; }).slice(0, 3);
-      if (missUnits.length) {
-        suggestions.push({
-          level: 'high',
-          title: 'Cover ' + missUnits.length + ' requirement sentence' + (missUnits.length > 1 ? 's' : '') + ' more directly',
-          detail: 'These lines from the posting have no close match in your resume: "' + missUnits.map(function (u) { return u.text.slice(0, 110); }).join('" · "') + '". Add a bullet that shows the same work in your own words.'
-        });
-      }
-    }
     if (coverage < 0.6 && rep.keywords.totalTerms > 0) {
       suggestions.push({ level: 'high', title: 'Keyword coverage is ' + Math.round(coverage * 100) + '%', detail: 'Mirror the job posting\'s own wording for the skills you genuinely have — parsers match terms, not synonyms.' });
     }
@@ -2500,276 +2441,6 @@
         return;
       }
     }
-  }
-
-  function embedTexts(texts) {
-    var ai = typeof global.ATS_AI !== 'undefined' ? global.ATS_AI : null;
-    if (!ai) return Promise.reject(new Error('Semantic model not loaded'));
-    if (typeof ai.embedBatch === 'function') return Promise.resolve(ai.embedBatch(texts));
-    if (typeof ai.embed !== 'function') return Promise.reject(new Error('Semantic model not loaded'));
-    var out = new Array(texts.length);
-    var chain = Promise.resolve();
-    texts.forEach(function (text, i) {
-      chain = chain.then(function () { return ai.embed(text); }).then(function (vec) { out[i] = vec; });
-    });
-    return chain.then(function () { return out; });
-  }
-
-  function semanticsAvailable() {
-    var ai = typeof global.ATS_AI !== 'undefined' ? global.ATS_AI : null;
-    return !!(ai && (typeof ai.embed === 'function' || typeof ai.embedBatch === 'function'));
-  }
-
-  function rerankEvidencePairs(pairs) {
-    var ai = typeof global.ATS_AI !== 'undefined' ? global.ATS_AI : null;
-    if (!ai || typeof ai.rerankPairs !== 'function' || !pairs.length) return Promise.resolve(null);
-    return Promise.resolve().then(function () { return ai.rerankPairs(pairs); }).then(function (scores) {
-      if (!Array.isArray(scores) || scores.length !== pairs.length) return null;
-      var out = [];
-      for (var i = 0; i < scores.length; i++) {
-        var v = scores[i] && typeof scores[i] === 'object' ? scores[i].score : scores[i];
-        v = Number(v);
-        if (!isFinite(v)) return null;
-        out.push(v);
-      }
-      return out;
-    }).catch(function () { return null; });
-  }
-
-  function candidateAnchorHits(unit, text) {
-    if (!unit || !unit.anchors || !unit.anchors.length) return 0;
-    var norm = normalize(text);
-    var toks = stemAll(words(text));
-    var hits = 0;
-    for (var i = 0; i < unit.anchors.length; i++) {
-      var a = unit.anchors[i];
-      if (keywordHit({ term: a.term, aliases: a.aliases || [a.nterm || a.term] }, norm, toks)) hits++;
-    }
-    return hits;
-  }
-
-  function deepEvidencePlan(units, unitVecs, resVecs, resumeUnits, opts) {
-    opts = opts || {};
-    var maxPairs = opts.lite ? 10 : 20;
-    var groups = [];
-    var pairs = [];
-    for (var u = 0; u < units.length; u++) {
-      var scored = [];
-      for (var r = 0; r < resVecs.length; r++) {
-        scored.push({ index: r, sim: cosineSim(unitVecs[u], resVecs[r]), hits: candidateAnchorHits(units[u], resumeUnits[r]) });
-      }
-      scored.sort(function (a, b) {
-        if (b.hits !== a.hits) return b.hits - a.hits;
-        return b.sim - a.sim;
-      });
-      groups[u] = scored;
-    }
-    for (var f = 0; f < units.length && pairs.length < maxPairs; f++) {
-      if (!groups[f].length) continue;
-      pairs.push({ u: f, r: groups[f][0].index, query: units[f].text, passage: resumeUnits[groups[f][0].index] });
-    }
-    if (!opts.lite) {
-      for (var s = 0; s < units.length && pairs.length < maxPairs; s++) {
-        if (groups[s].length < 2) continue;
-        pairs.push({ u: s, r: groups[s][1].index, query: units[s].text, passage: resumeUnits[groups[s][1].index] });
-      }
-    }
-    return rerankEvidencePairs(pairs).then(function (scores) {
-      return { groups: groups, pairs: pairs, scores: scores };
-    });
-  }
-
-  // Embedding pass: KeyBERT-style keyphrases (MMR over MiniLM vectors) plus
-  // requirement-sentence ↔ resume-sentence matching. Async and optional;
-  // analyze() stays synchronous and fully offline.
-  function analyzeDeep(jdText, resumeText, meta, opts) {
-    meta = meta || {};
-    opts = opts || {};
-    jdText = shieldText(jdText).text;
-    resumeText = shieldText(resumeText).text;
-    var rep = opts.baseRep || analyze(jdText, resumeText, meta);
-    if (!semanticsAvailable()) {
-      rep.deep = { available: false, reason: 'Semantic model not loaded — open this page over http://localhost:8787 or online to enable it.' };
-      return Promise.resolve(rep);
-    }
-
-    var jdKeywords = extractJdKeywordsCached(jdText);
-    var groups = jdKeywords.groups || [];
-    var sections = detectSections(resumeText);
-    var resumeNorm = normalize(resumeText);
-    var resumeTokens = stemAll(words(resumeText));
-    var jobTitle = extractJobTitle(jdText);
-    var phraseCtx = {
-      companyNames: companyNameSet(jdText),
-      titleTokens: words(jobTitle).filter(function (w) { return w.length > 3 && !STOP.has(w); }).map(stem)
-    };
-    var phraseLimit = opts.lite ? 8 : 12;
-    var unitLimit = opts.lite ? 16 : 24;
-    var resumeUnitLimit = opts.lite ? 24 : 40;
-
-    var cands = keyphraseCandidates(requirementCorpus(jdText), 40)
-      .filter(function (c) {
-        return c.phrase.split(' ').length >= 2 && c.phrase.length >= 8 && isUsefulKeyphrase(c.phrase, phraseCtx);
-      })
-      .slice(0, phraseLimit);
-    var units = rep.meaning.units.slice(0, unitLimit);
-    var resumeUnits = extractResumeUnits(resumeText, resumeUnitLimit);
-
-    var texts = [jdText]
-      .concat(cands.map(function (c) { return c.phrase; }))
-      .concat(units.map(function (u) { return u.text; }))
-      .concat([resumeText])
-      .concat(resumeUnits);
-    var candStart = 1;
-    var unitStart = candStart + cands.length;
-    var resumeIdx = unitStart + units.length;
-    var resUnitStart = resumeIdx + 1;
-
-    return embedTexts(texts).then(function (vecs) {
-      var jdVec = vecs[0];
-      var phraseVecs = vecs.slice(candStart, unitStart);
-      var unitVecs = vecs.slice(unitStart, resumeIdx);
-      var resumeVec = vecs[resumeIdx];
-      var resVecs = vecs.slice(resUnitStart);
-
-      var topPhrases = [];
-      if (phraseVecs.length) {
-        var chosen = mmrSelect(phraseVecs, jdVec, Math.min(opts.lite ? 6 : 10, phraseVecs.length), 0.5);
-        for (var i = 0; i < chosen.length; i++) {
-          if (chosen[i].sim >= 0.15) topPhrases.push(cands[chosen[i].index].phrase);
-        }
-      }
-
-      return deepEvidencePlan(units, unitVecs, resVecs, resumeUnits, opts).then(function (plan) {
-        var details = [];
-        var acc = 0;
-        var weightSum = 0;
-        for (var u = 0; u < units.length; u++) {
-          var group = plan.groups[u] || [];
-          var bestCandidate = group.length ? group[0] : null;
-          var rerankScore = null;
-          if (plan.scores && plan.scores.length) {
-            var ranked = -Infinity;
-            for (var pi = 0; pi < plan.pairs.length; pi++) {
-              if (plan.pairs[pi].u !== u) continue;
-              var score = plan.scores[pi];
-              if (score > ranked) {
-                ranked = score;
-                rerankScore = score;
-                bestCandidate = { index: plan.pairs[pi].r, sim: cosineSim(unitVecs[u], resVecs[plan.pairs[pi].r]) };
-              }
-            }
-          }
-          var bestSim = bestCandidate ? bestCandidate.sim : 0;
-          var lexicalFloor = rep.meaning.units[u] ? rep.meaning.units[u].coverage : 0;
-          var cov = effectiveUnitCoverage(units[u].text, Math.max(0, bestSim, lexicalFloor), {
-            resumeText: resumeText, resumeNorm: resumeNorm, resumeTokens: resumeTokens,
-            sections: sections, groups: groups, jdKeywords: jdKeywords
-          });
-          cov = anchorGatedCoverage({ terms: units[u].anchors || [], hasOr: units[u].hasOr }, cov, resumeNorm, resumeTokens);
-          var status = cov >= 0.56 ? 'matched' : cov >= 0.40 ? 'partial' : 'missing';
-          var unitWeight = units[u].weight || 1;
-          acc += requirementCredit(status) * unitWeight;
-          weightSum += unitWeight;
-          details.push({
-            text: units[u].text,
-            status: status,
-            coverage: cov,
-            evidence: bestCandidate && bestCandidate.index >= 0 ? resumeUnits[bestCandidate.index].slice(0, 180) : '',
-            importance: units[u].importance,
-            kind: units[u].kind,
-            minYears: units[u].minYears,
-            degree: units[u].degree,
-            anchors: units[u].anchors,
-            hasOr: units[u].hasOr,
-            weight: unitWeight,
-            rerankScore: rerankScore
-          });
-        }
-        var reqCov = weightSum ? acc / weightSum : 0;
-        var docSim = cosineSim(jdVec, resumeVec);
-        var simNorm = clamp01((docSim - 0.12) / 0.5);
-        var meaningScore = Math.round(details.length ? 16 * reqCov + 4 * simNorm : 20 * simNorm);
-
-        // Augment the lexical keyword ledger with the posting's own top phrases.
-        var existing = Object.create(null);
-        for (var e = 0; e < jdKeywords.length; e++) {
-          existing[normalize(jdKeywords[e].term)] = 1;
-          for (var ea = 0; ea < jdKeywords[e].aliases.length; ea++) existing[jdKeywords[e].aliases[ea]] = 1;
-        }
-        var augmented = jdKeywords.slice();
-        augmented.groups = jdKeywords.groups || [];
-        var added = [];
-        for (var p = 0; p < topPhrases.length; p++) {
-          var np = normalize(topPhrases[p]);
-          if (!np || overlapsFound(np, existing)) continue;
-          var inUnit = units.some(function (u) { return normalize(u.text).indexOf(np) !== -1; });
-          var kw = { term: topPhrases[p], aliases: [np], cat: 'phrase', kind: 'phrase', req: inUnit ? 'required' : 'nice', weight: inUnit ? 1.2 : 0.8 };
-          existing[np] = 1;
-          augmented.push(kw);
-          added.push(kw);
-        }
-        var km = matchKeywords(augmented, resumeNorm, resumeTokens);
-        var coreMissing = km.requiredMissing.filter(function (k) { return k.kind !== 'general' && k.kind !== 'phrase'; });
-        rep.keywords.matched = km.matched;
-        rep.keywords.missing = km.missing;
-        rep.keywords.requiredMissing = km.requiredMissing;
-        rep.keywords.coreMissing = coreMissing;
-        rep.keywords.requiredTotal = km.requiredTotal;
-        rep.keywords.requiredMatched = km.requiredMatched;
-        rep.keywords.niceTotal = km.niceTotal;
-        rep.keywords.niceMatched = km.niceMatched;
-        rep.keywords.coverage = km.coverage;
-        rep.keywords.totalTerms = km.totalTerms;
-        rep.meaning = {
-          score: meaningScore,
-          reqCov: reqCov,
-          units: details,
-          docSim: docSim,
-          simNorm: simNorm,
-          source: 'embeddings',
-          keyphrases: topPhrases
-        };
-        setSub(rep, 'keywords', km.coverage * 30,
-          km.matched.length + ' of ' + km.totalTerms + ' JD terms matched (' + Math.round(km.coverage * 100) + '% coverage, including semantic phrases)');
-        setSub(rep, 'meaning', meaningScore,
-          Math.round(reqCov * 100) + '% of ' + details.length + ' requirement sentences covered (semantic' + (plan.scores ? ' + cross-encoder' : '') + ') · wording similarity ' + Math.round(simNorm * 100) + '%');
-        rep.suggestions = buildSuggestions(rep, meta);
-        rep.deep = {
-          available: true,
-          model: plan.scores ? 'MiniLM-L6-v2 + ms-marco-MiniLM-L-6-v2' : 'MiniLM-L6-v2',
-          rerank: !!plan.scores,
-          phrases: topPhrases,
-          addedKeywords: added.map(function (k) { return k.term; }),
-          requirementUnits: details.length,
-          resumeUnits: resumeUnits.length
-        };
-        return finalizeRep(rep);
-      });
-    }).catch(function (err) {
-      rep.meaning.source = 'lexical';
-      rep.deep = { available: false, reason: String(err && err.message || err) };
-      rep.suggestions = buildSuggestions(rep, meta);
-      return finalizeRep(rep);
-    });
-  }
-
-  // Cheap semantic upgrade for bulk screening: one JD vector + one resume
-  // vector updates the wording-similarity half of the meaning score.
-  function applyDocSimilarity(rep, jdVec, resumeVec) {
-    if (!rep || !rep.meaning || !jdVec || !resumeVec) return rep;
-    if (rep.deep && rep.deep.available) return rep;
-    var docSim = cosineSim(jdVec, resumeVec);
-    var simNorm = clamp01((docSim - 0.12) / 0.5);
-    rep.meaning.docSim = docSim;
-    rep.meaning.simNorm = simNorm;
-    rep.meaning.source = rep.meaning.source === 'embeddings' ? 'embeddings' : 'embeddings-doc';
-    var score = rep.meaning.units.length ? 16 * rep.meaning.reqCov + 4 * simNorm : 20 * simNorm;
-    rep.meaning.score = score;
-    setSub(rep, 'meaning', Math.round(score),
-      (rep.meaning.units.length ? Math.round(rep.meaning.reqCov * 100) + '% of ' + rep.meaning.units.length + ' requirement sentences covered · ' : '') + 'wording similarity ' + Math.round(simNorm * 100) + '%');
-    rep.suggestions = buildSuggestions(rep, rep._meta || {});
-    return finalizeRep(rep);
   }
 
   function computeShortlist(rep) {
@@ -3063,7 +2734,7 @@
         + ' — lifting the overall score from <b>' + rep.total + '</b> to <b>' + rep.keywords.projectedTotal + '</b> (+' + rep.keywords.projectedGain + ').</div>';
     }
     if (rep.meaning && rep.meaning.units && rep.meaning.units.length) {
-      var unitSrc = rep.meaning.source === 'embeddings' ? (rep.deep && rep.deep.rerank ? 'semantic similarity + cross-encoder' : 'semantic similarity') : 'word overlap';
+      var unitSrc = 'word overlap';
       html += '<div class="block"><h4>Requirement coverage <span class="rule"></span>' + Math.round(rep.meaning.reqCov * 100) + '%</h4>'
         + '<p class="muted small" style="margin-bottom:8px">Each requirement sentence from the posting compared with your resume using ' + unitSrc + '.</p>'
         + '<div class="issues">';
@@ -3173,9 +2844,8 @@
   // Shared with bulk.js
   global.ATS_ENGINE = {
     analyze: analyze,
-    analyzeDeep: analyzeDeep,
-    applyDocSimilarity: applyDocSimilarity,
     renderReport: renderReport,
+    renderAiReview: renderAiReview,
     extractFile: extractFile,
     extractJdKeywords: extractJdKeywords,
     detectSections: detectSections,
@@ -3187,8 +2857,6 @@
   if (typeof document === 'undefined') {
     global.__ATS__ = {
       analyze: analyze,
-      analyzeDeep: analyzeDeep,
-      applyDocSimilarity: applyDocSimilarity,
       extractJdKeywords: extractJdKeywords,
       detectOrGroups: detectOrGroups,
       keywordSpans: keywordSpans,
@@ -3198,8 +2866,6 @@
       extractResumeUnits: extractResumeUnits,
       buildMeaning: buildMeaning,
       matchKeywords: matchKeywords,
-      cosineSim: cosineSim,
-      mmrSelect: mmrSelect,
       normalize: normalize,
       detectSections: detectSections,
       words: words,
@@ -3221,15 +2887,14 @@
   }
 
   var $ = function (sel) { return document.querySelector(sel); };
-  var state = { file: null, extraction: null, report: null, fileName: '', aiBusy: false, aiSeq: 0, aiRequest: null };
+  var state = { file: null, extraction: null, report: null, fileName: '', aiSeq: 0, aiRequest: null };
 
   var elJd = $('#jd'), elResumeText = $('#resumeText'), elDrop = $('#drop'), elFileInput = $('#file');
   var elFileInfo = $('#fileInfo'), elFileName = $('#fileName'), elFileMeta = $('#fileMeta');
   var elAnalyze = $('#btnAnalyze'), elHint = $('#hint'), elResults = $('#results');
-  var elDeep = $('#deepAnalysis');
   var elReport = $('#report'), elEmpty = $('#emptyState'), elJdCount = $('#jdCount');
   var elProgress = $('#progress'), elProgressBar = $('#progressBar');
-  var elAiReview = $('#aiReview'), elPrivacyPill = $('#privacyPill');
+  var elAiReview = $('#aiReview');
   var AI_REQUEST_TIMEOUT_MS = 65000;
 
   function wordCount(s) { return (String(s).match(/\S+/g) || []).length; }
@@ -3255,16 +2920,6 @@
     return wordCount(jdText) >= 12 && wordCount(resumeText) >= 40;
   }
 
-  function updatePrivacyPill() {
-    if (!elPrivacyPill) return;
-    var off = location.protocol === 'file:' || !global.ATS_PRIVACY;
-    elPrivacyPill.textContent = off
-      ? 'Local file mode · AI off'
-      : (state.aiBusy ? 'AI screening in progress…' : 'AI screening · redacted copy on Analyze');
-    elPrivacyPill.classList.toggle('warn', !off);
-    elPrivacyPill.classList.toggle('ok', off);
-  }
-
   function clearAiReview() {
     if (!elAiReview) return;
     elAiReview.hidden = true;
@@ -3277,7 +2932,6 @@
       try { state.aiRequest.controller.abort(); } catch (e) {}
       state.aiRequest = null;
     }
-    state.aiBusy = false;
   }
 
   function buildRedactedInputs() {
@@ -3290,20 +2944,19 @@
   function clearAiForInputChange() {
     cancelAiRequest();
     clearAiReview();
-    updatePrivacyPill();
   }
 
   function renderAiLoading() {
     return '<div class="ai-review" data-ai-loading="1" role="status" aria-live="polite">'
-      + '<div class="ai-review-head"><div><span class="ai-badge">AI screening</span><h3>Scoring this resume…</h3></div><span class="muted tiny">Working…</span></div>'
-      + '<p class="ai-review-summary">Sending a redacted copy of the job description and resume to the configured AI endpoint. This usually takes 10–25 seconds.</p>'
+      + '<div class="ai-review-head"><div><span class="ai-badge">AI analysis</span><h3>Analyzing this resume…</h3></div><span class="muted tiny">Working…</span></div>'
+      + '<p class="ai-review-summary">Sending a redacted copy of the job description and resume to the configured AI provider. This usually takes 10–25 seconds.</p>'
       + '<div class="ai-progress" aria-hidden="true"><span></span></div></div>';
   }
 
   function renderAiError(message) {
     return '<div class="ai-review" data-ai-error="1" role="alert">'
-      + '<div class="ai-review-head"><div><span class="ai-badge">AI screening</span><h3>AI score unavailable</h3></div><span class="muted tiny">Not scored</span></div>'
-      + '<p class="ai-error">' + esc(message || 'AI screening failed.') + ' Click <strong>Analyze resume</strong> to try again.</p></div>';
+      + '<div class="ai-review-head"><div><span class="ai-badge">AI analysis</span><h3>AI analysis unavailable</h3></div><span class="muted tiny">Not scored</span></div>'
+      + '<p class="ai-error">' + esc(message || 'AI analysis failed.') + ' Click <strong>Analyze resume</strong> to try again.</p></div>';
   }
 
   function aiBulletList(items, emptyText) {
@@ -3325,7 +2978,7 @@
     if (data && data.model) meta.push('Model: ' + data.model);
     if (data && data.routedVia) meta.push('Routed via: ' + data.routedVia);
     var html = '<div class="ai-review" data-ai-review="1" data-ai-decision="' + esc(decision) + '">'
-      + '<div class="ai-review-head"><div><span class="ai-badge">AI screening result</span><h3>' + (hasDecision ? 'AI match score &amp; decision' : 'AI screening') + '</h3></div>'
+      + '<div class="ai-review-head"><div><span class="ai-badge">AI analysis result</span><h3>' + (hasDecision ? 'AI match score &amp; decision' : 'AI analysis') + '</h3></div>'
       + '<span class="muted tiny">' + esc(meta.join(' · ') || 'AI-generated result') + '</span></div>';
     if (hasDecision) {
       html += '<div class="ai-decision ' + (decision || 'neutral') + '">';
@@ -3385,17 +3038,15 @@
   function runAiScreening() {
     cancelAiRequest();
     clearAiReview();
-    if (location.protocol === 'file:' || !global.ATS_PRIVACY) { updatePrivacyPill(); return; }
+    if (location.protocol === 'file:' || !global.ATS_PRIVACY) return;
     var bundle = buildRedactedInputs();
-    if (!bundle) { updatePrivacyPill(); return; }
+    if (!bundle) return;
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var id = ++state.aiSeq;
     state.aiRequest = { id: id, controller: controller };
-    state.aiBusy = true;
     elAiReview.innerHTML = renderAiLoading();
     elAiReview.hidden = false;
     elEmpty.hidden = true;
-    updatePrivacyPill();
     var timeoutId = setTimeout(function () { if (controller) controller.abort(); }, AI_REQUEST_TIMEOUT_MS);
     function isCurrent() { return !!(state.aiRequest && state.aiRequest.id === id); }
 
@@ -3411,11 +3062,11 @@
     }).then(function (res) {
       return res.json().catch(function () { return null; }).then(function (body) {
         if (!res.ok) {
-          var err = new Error((body && body.error) || ('AI screening failed (HTTP ' + res.status + ').'));
+          var err = new Error((body && body.error) || ('AI analysis failed (HTTP ' + res.status + ').'));
           err.code = body && body.code;
           throw err;
         }
-        if (!body || !body.review) throw new Error('AI screening returned an unexpected response.');
+        if (!body || !body.review) throw new Error('AI analysis returned an unexpected response.');
         return body;
       });
     }).then(function (data) {
@@ -3430,18 +3081,14 @@
     }).catch(function (err) {
       if (!isCurrent()) return;
       var message = err && err.name === 'AbortError'
-        ? 'AI screening timed out after ' + Math.round(AI_REQUEST_TIMEOUT_MS / 1000) + ' seconds.'
-        : ((err && err.message) || 'AI screening failed.');
+        ? 'AI analysis timed out after ' + Math.round(AI_REQUEST_TIMEOUT_MS / 1000) + ' seconds.'
+        : ((err && err.message) || 'AI analysis failed.');
       elAiReview.innerHTML = renderAiError(message);
       elAiReview.hidden = false;
       elEmpty.hidden = true;
     }).then(function () {
       clearTimeout(timeoutId);
-      if (isCurrent()) {
-        state.aiBusy = false;
-        state.aiRequest = null;
-        updatePrivacyPill();
-      }
+      if (isCurrent()) state.aiRequest = null;
     });
   }
 
@@ -3554,22 +3201,6 @@
 
     paint(rep);
     runAiScreening();
-
-    if (elDeep && elDeep.checked) {
-      elHint.textContent = 'Running deep semantic analysis locally — first run loads the MiniLM and cross-encoder models.';
-      analyzeDeep(jdText, resumeText, meta, { baseRep: rep }).then(function (deepRep) {
-        deepRep.fileName = state.fileName;
-        state.report = deepRep;
-        paint(deepRep);
-        elHint.textContent = deepRep.deep && deepRep.deep.available
-          ? 'Deep semantic analysis complete (' + deepRep.deep.model + ').'
-          : ((deepRep.deep && deepRep.deep.reason) || 'Semantic model unavailable — showing the offline score.');
-      }).catch(function (err) {
-        elHint.textContent = (err && err.message) ? err.message : 'Deep analysis failed — showing the offline score.';
-        state.report = rep;
-        paint(rep);
-      });
-    }
 
     if (window.innerWidth < 980) elResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
@@ -3687,7 +3318,6 @@
     if (!$('#view-bulk').hidden && global.ATS_BULK && global.ATS_BULK.reset) { global.ATS_BULK.reset(); return; }
     cancelAiRequest();
     clearAiReview();
-    updatePrivacyPill();
     elJd.value = ''; elResumeText.value = '';
     elJdCount.textContent = '0 words';
     $('#btnClearFile').click();
@@ -3695,7 +3325,6 @@
     elReport.hidden = true; elEmpty.hidden = false;
     elFileInfo.hidden = true;
     refreshGate();
-    updatePrivacyPill();
   });
 
   // ---- top-level view switch (single / bulk) ----
@@ -3725,6 +3354,5 @@
   });
 
   refreshGate();
-  updatePrivacyPill();
 
 })(typeof window !== 'undefined' ? window : globalThis);

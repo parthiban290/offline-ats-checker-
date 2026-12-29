@@ -29,7 +29,5 @@ Administration.
 | Mammoth.js | BSD-2-Clause | `vendor/mammoth.browser.min.js` |
 | fflate | MIT | `vendor/fflate.js` |
 | compromise | MIT | `vendor/compromise.min.js` |
-| transformers.js | Apache-2.0 | `vendor/transformers.min.js` |
-| all-MiniLM-L6-v2 (ONNX export) | Apache-2.0 | `vendor/models/Xenova/all-MiniLM-L6-v2/` |
 
 The vendored libraries are unmodified copies of their published distributions.

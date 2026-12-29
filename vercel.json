@@ -6,20 +6,5 @@
     "api/analyze.js": {
       "maxDuration": 60
     }
-  },
-  "headers": [
-    {
-      "source": "/vendor/(.*\\.wasm)",
-      "headers": [
-        { "key": "Content-Type", "value": "application/wasm" },
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
-      ]
-    },
-    {
-      "source": "/vendor/models/(.*)",
-      "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
-      ]
-    }
-  ]
+  }
 }
