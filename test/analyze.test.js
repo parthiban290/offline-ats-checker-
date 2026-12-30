@@ -103,19 +103,6 @@ const REVIEW = {
   suggested_edits: ['Quantify API impact']
 };
 
-function completeReview(overrides) {
-  return Object.assign({
-    score: 70,
-    decision: 'select',
-    summary: 'Complete AI review.',
-    matched_requirements: [],
-    missing_requirements: [],
-    strengths: [],
-    concerns: [],
-    suggested_edits: []
-  }, overrides || {});
-}
-
 (async function () {
   console.log('\n== privacy redaction ==');
   const jdRaw = 'Contact recruiting@example.com or +91 98765 43210. Visit https://example.com/jobs or www.example.com. Requires 5+ years Python and SQL.';
@@ -169,31 +156,20 @@ function completeReview(overrides) {
   ok(/HTTPS/.test(vErr), 'Perchance Vercel requires HTTPS', vErr);
   ok(I.extractJsonObject('Here: {"a":1} trailing').a === 1, 'extracts JSON object from surrounding prose');
   ok(I.extractJsonObject('```json\n{"a":"}"}\n```').a === '}', 'extracts fenced JSON with brace in string');
-  ok(I.normalizeReview(completeReview({ matched_requirements: [{ requirement: 'Python', quote: 'Built APIs' }] })).matched_requirements[0].evidence === 'Built APIs', 'normalizes alternate evidence key');
+  ok(I.normalizeReview({ matched_requirements: [{ requirement: 'Python', quote: 'Built APIs' }] }).matched_requirements[0].evidence === 'Built APIs', 'normalizes alternate evidence key');
   ok(/0 to 100/.test(I.SYSTEM_PROMPT) && /"score"/.test(I.SYSTEM_PROMPT) && /"decision"/.test(I.SYSTEM_PROMPT) && /select/.test(I.SYSTEM_PROMPT) && /reject/.test(I.SYSTEM_PROMPT), 'system prompt requests a 0-100 score and select/reject decision');
-  ok(/All eight keys are required/.test(I.SYSTEM_PROMPT) && /never omit a field/.test(I.SYSTEM_PROMPT), 'system prompt requires a complete result with no omitted fields');
   ok(I.normalizeScoreValue(82) === 82 && I.normalizeScoreValue('82/100') === 82 && I.normalizeScoreValue('7/10') === 70, 'score normalization accepts numbers, percentages and /10');
   ok(I.normalizeScoreValue(120) === 100 && I.normalizeScoreValue(-5) === 0 && I.normalizeScoreValue('n/a') === null, 'score normalization clamps and rejects junk');
   ok(I.normalizeDecision('Select') === 'select' && I.normalizeDecision('REJECT') === 'reject' && I.normalizeDecision('not selected') === 'reject', 'decision normalization maps select/reject variants');
   ok(I.normalizeDecision('maybe') === '' && I.normalizeDecision(42) === '', 'decision normalization ignores non-decisions');
-  let nr = I.normalizeReview(completeReview({ score: '7/10', decision: undefined }));
+  let nr = I.normalizeReview({ score: '7/10', summary: 'Fit for the role.' });
   ok(nr.score === 70 && nr.decision === 'select', 'missing decision is derived from score >= 70');
-  nr = I.normalizeReview(completeReview({ score: 55, decision: undefined }));
+  nr = I.normalizeReview({ score: 55, summary: 'Some gaps.' });
   ok(nr.score === 55 && nr.decision === 'reject', 'missing decision is derived from score < 70');
-  let incompleteErr = '';
-  try { I.normalizeReview(completeReview({ score: undefined })); } catch (e) { incompleteErr = e.message; }
-  ok(/valid score/.test(incompleteErr), 'missing score is rejected as incomplete', incompleteErr);
-  incompleteErr = '';
-  const missingField = completeReview();
-  delete missingField.matched_requirements;
-  try { I.normalizeReview(missingField); } catch (e) { incompleteErr = e.message; }
-  ok(/omitted "matched_requirements"/.test(incompleteErr), 'missing section is rejected as incomplete', incompleteErr);
-  incompleteErr = '';
-  try { I.normalizeReview(completeReview({ strengths: 'not-an-array' })); } catch (e) { incompleteErr = e.message; }
-  ok(/must be an array/.test(incompleteErr), 'non-array section is rejected as incomplete', incompleteErr);
-  let plainErr = null;
-  try { I.parseReview('Plain prose feedback only.'); } catch (e) { plainErr = e; }
-  ok(plainErr && plainErr.status === 502 && plainErr.code === 'AI_BAD_JSON', 'plain-text model output is rejected instead of returning a partial review', plainErr && plainErr.code);
+  nr = I.normalizeReview({ decision: 'reject', summary: 'Not enough evidence.' });
+  ok(nr.score === null && nr.decision === 'reject', 'decision without score is preserved');
+  nr = I.parseReview('Plain prose feedback only.');
+  ok(nr.score === null && nr.decision === '' && nr.summary === 'Plain prose feedback only.', 'plain-text fallback leaves score/decision empty');
 
   console.log('\n== configuration and request validation ==');
   I.resetRateLimit();
@@ -495,8 +471,9 @@ function completeReview(overrides) {
       return Promise.resolve(upstream(200, { ok: true, text: 'Improve cloud examples and quantify outcomes.' }));
     });
     const r = await invoke({ body: PAYLOAD });
-    ok(r.status === 502 && r.body.code === 'AI_BAD_JSON', 'Perchance plain-text output is rejected as incomplete', r.body);
-    ok(!r.raw.includes('Improve cloud examples'), 'rejected plain text is not returned as a review');
+    ok(r.status === 200 && /Improve cloud examples/.test(r.body.review.summary), 'Perchance plain-text output falls back to a summary-only result', r.body);
+    ok(r.body.review.score === null && r.body.review.decision === '', 'Perchance plain-text fallback leaves score/decision empty');
+    ok(r.body.review.matched_requirements.length === 0 && r.body.review.suggested_edits.length === 0, 'Perchance plain-text fallback leaves lists empty');
   });
 
   console.log('\n== Perchance upstream failures ==');
@@ -576,18 +553,9 @@ function completeReview(overrides) {
       return Promise.resolve(upstream(200, { choices: [{ message: { content: 'Improve cloud examples and quantify outcomes.' } }] }));
     });
     const r = await invoke({ body: PAYLOAD });
-    ok(r.status === 502 && r.body.code === 'AI_BAD_JSON', 'plain-text model output is rejected as incomplete', r.body);
-    ok(!r.raw.includes('Improve cloud examples'), 'rejected plain text is not returned as a review');
-  });
-
-  await withEnv(TEST_ENV, async function () {
-    I.resetRateLimit();
-    stubFetch(function () {
-      return Promise.resolve(upstream(200, { choices: [{ message: { content: JSON.stringify({ score: 80, summary: 'Partial result.' }) } }] }));
-    });
-    const r = await invoke({ body: PAYLOAD });
-    ok(r.status === 502 && r.body.code === 'AI_INCOMPLETE', 'partial JSON model output is rejected as incomplete', r.body);
-    ok(/incomplete analysis/.test(r.body.error), 'incomplete result returns a clear error message', r.body);
+    ok(r.status === 200 && /Improve cloud examples/.test(r.body.review.summary), 'plain-text model output falls back to a summary-only result', r.body);
+    ok(r.body.review.score === null && r.body.review.decision === '', 'plain-text fallback leaves score/decision empty');
+    ok(r.body.review.matched_requirements.length === 0 && r.body.review.suggested_edits.length === 0, 'plain-text fallback leaves structured lists empty');
   });
 
   console.log('\n== upstream failures ==');
