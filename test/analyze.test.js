@@ -18,6 +18,7 @@ const PERCHANCE_ENV = {
   PERCHANCE_API_KEY: 'perchance-test-key-1234567890'
 };
 const GEMINI_KEY = 'AIzaSyFakeKeyForTests1234567890';
+const GEMINI_AQ_KEY = 'AQ.' + 'a'.repeat(50);
 const OPENAI_KEY = 'sk-proj-fake-key-for-tests-1234567890';
 const OPENROUTER_KEY = 'sk-or-v1-fake-key-for-tests-1234567890';
 const GROQ_KEY = 'gsk_fake_key_for_tests_1234567890';
@@ -249,6 +250,8 @@ function completeReview(overrides) {
   let dc = I.loadConfig({ AI_API_KEY: GEMINI_KEY });
   ok(dc.ok && dc.provider === 'gemini' && dc.protocol === 'gemini' && dc.model === 'gemini-3.5-flash-lite', 'Gemini key auto-detected from AIza prefix', dc);
   ok(dc.endpoint === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent' && dc.key === GEMINI_KEY, 'Gemini default endpoint includes the model');
+  dc = I.loadConfig({ AI_API_KEY: GEMINI_AQ_KEY });
+  ok(dc.ok && dc.provider === 'gemini' && dc.protocol === 'gemini' && dc.key === GEMINI_AQ_KEY, 'Gemini auth key auto-detected from AQ. prefix', dc);
   dc = I.loadConfig({ AI_API_KEY: OPENAI_KEY });
   ok(dc.ok && dc.provider === 'openai' && dc.endpoint === 'https://api.openai.com/v1/chat/completions' && dc.model === 'gpt-6-luna', 'OpenAI key auto-detected from sk- prefix', dc);
   dc = I.loadConfig({ AI_API_KEY: OPENROUTER_KEY });
@@ -373,6 +376,19 @@ function completeReview(overrides) {
     ok(r.body.review.score === 82 && r.body.review.decision === 'select' && r.body.review.summary === REVIEW.summary, 'Gemini review normalized');
     ok(r.body.review.missing_requirements[0].requirement === 'Kubernetes', 'Gemini skips thought parts and parses only final JSON');
     ok(r.body.model === 'gemini-3.5-flash-lite' && !r.raw.includes(GEMINI_KEY), 'Gemini metadata returned without leaking key');
+  });
+
+  await withEnv({ AI_API_KEY: GEMINI_AQ_KEY }, async function () {
+    I.resetRateLimit();
+    const calls = stubFetch(function () {
+      return Promise.resolve(upstream(200, {
+        candidates: [{ content: { parts: [{ text: JSON.stringify(REVIEW) }] } }]
+      }));
+    });
+    const r = await invoke({ body: PAYLOAD });
+    ok(r.status === 200, 'Gemini AQ. auth key review returns 200', r.raw);
+    ok(calls.length === 1 && calls[0].options.headers['x-goog-api-key'] === GEMINI_AQ_KEY && !calls[0].options.headers.Authorization, 'Gemini AQ. auth key uses x-goog-api-key not Bearer');
+    ok(r.body.model === 'gemini-3.5-flash-lite' && !r.raw.includes(GEMINI_AQ_KEY), 'Gemini AQ. key metadata returned without leaking key');
   });
   let flash25Config = I.loadConfig({ AI_API_KEY: GEMINI_KEY, AI_MODEL: 'gemini-2.5-flash' });
   let flash25Request = I.buildDirectRequest(flash25Config, { jobDescription: 'JD', resumeText: 'RESUME' });

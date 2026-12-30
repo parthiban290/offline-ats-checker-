@@ -59,7 +59,7 @@ Get an API key from one of the supported providers and set it server-side. Never
 
 | Provider | Key format | Default model | Optional overrides |
 |----------|------------|---------------|--------------------|
-| Gemini | `AIza...` | `gemini-3.5-flash-lite` | `AI_MODEL=...` |
+| Gemini | `AIza...` or `AQ...` | `gemini-3.5-flash-lite` | `AI_MODEL=...` |
 | OpenAI | `sk-...` | `gpt-6-luna` | `AI_MODEL=...` |
 | OpenRouter | `sk-or-...` | `openai/gpt-6-luna` | `AI_MODEL=...` |
 | Groq | `gsk_...` | `openai/gpt-oss-120b` | `AI_MODEL=...` |
