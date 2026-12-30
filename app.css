@@ -623,7 +623,11 @@ input[type="range"] { accent-color: var(--brand); }
 .ring { position: relative; width: 120px; height: 120px; flex: none; }
 .ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring .ring-track { stroke: #e7eae4; }
-.ring .ring-fill { stroke-linecap: round; transition: stroke-dashoffset .6s ease; }
+.ring .ring-fill { stroke-linecap: round; animation: ring-draw .7s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes ring-draw {
+  from { stroke-dashoffset: var(--ring-from); }
+  to { stroke-dashoffset: var(--ring-to); }
+}
 .ring-text { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
 .ring-score { color: var(--ink); font: 700 36px/1 var(--display); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .ring-sub { margin-top: 4px; color: var(--ink-faint); font: 500 9px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; }
