@@ -442,7 +442,7 @@
   }
 
   function aiShortlistLine(r) {
-    if (!r.decision) return '';
+    if (!r.decision || r.decision === 'reject') return '';
     var ok = r.decision === 'select';
     var skills = r.skills;
     var html = '<div class="shortlist-line ' + (ok ? 'ok' : 'bad') + '" data-shortlist="' + esc(r.decision) + '">'
@@ -517,18 +517,20 @@
     var meta = [];
     if (r.model) meta.push('Model: ' + r.model);
     if (r.routedVia) meta.push('Routed via: ' + r.routedVia);
-    var chipLabel = r.decision ? ('AI DECISION: ' + r.decision.toUpperCase()) : 'AI ANALYSIS';
-    var grade = aiGrade(r.score);
-    if (grade) chipLabel += ' · GRADE ' + grade;
-    var chipStyle = r.decision === 'select'
-      ? 'background:var(--ok-soft);color:var(--ok)'
-      : r.decision === 'reject'
-        ? 'background:var(--bad-soft);color:var(--bad)'
+    var chipHtml = '';
+    if (r.decision !== 'reject') {
+      var chipLabel = r.decision ? ('AI DECISION: ' + r.decision.toUpperCase()) : 'AI ANALYSIS';
+      var grade = aiGrade(r.score);
+      if (grade) chipLabel += ' · GRADE ' + grade;
+      var chipStyle = r.decision === 'select'
+        ? 'background:var(--ok-soft);color:var(--ok)'
         : 'background:#edf1ee;color:#405148';
+      chipHtml = '<span class="grade-chip" style="' + chipStyle + '">' + esc(chipLabel) + '</span>';
+    }
 
     var html = '<div class="ai-review" data-ai-review="1" data-ai-decision="' + esc(r.decision) + '">';
     html += '<div class="score-head">' + ringHtml(r.score) + '<div class="score-meta">'
-      + '<span class="grade-chip" style="' + chipStyle + '">' + esc(chipLabel) + '</span>'
+      + chipHtml
       + '<h2>' + esc(aiHeadline(r.decision)) + '</h2>'
       + '<p class="verdict">' + esc(r.summary || 'No summary returned.') + '</p>'
       + '<p class="conf-note high">' + esc(meta.join(' · ') || 'AI-generated result') + ' · Only a redacted copy of the JD and resume was sent.</p>';

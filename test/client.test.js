@@ -194,9 +194,12 @@ test('renderAiReview escapes untrusted AI text and clamps scores', () => {
     suggested_edits: []
   }));
   assert.ok(html.includes('>100<'), 'score clamps to 100');
-  assert.ok(html.includes('REJECT'));
   assert.ok(html.includes('<h2>Rejected</h2>'));
-  assert.ok(html.includes('data-shortlist="reject"'));
+  assert.ok(html.includes('data-ai-decision="reject"'));
+  assert.ok(!html.includes('AI DECISION'));
+  assert.ok(!html.includes('grade-chip'));
+  assert.ok(!html.includes('data-shortlist'));
+  assert.ok(!html.includes('AI shortlist'));
   assert.ok(!html.includes('High risk of rejection'));
   assert.ok(!html.includes('<img src=x'));
   assert.ok(!html.includes('<script>x</script>'));
@@ -212,6 +215,18 @@ test('renderAiReview handles a wrapper with no review safely', () => {
   assert.ok(html.includes('No matched skills returned.'));
   assert.ok(!html.includes('undefined'));
   assert.ok(!html.includes('Fix list'));
+});
+
+test('renderAiReview hides only the rejected decision chip and shortlist strip', () => {
+  const html = A.renderAiReview(sample({ score: 41, decision: 'reject' }));
+  assert.ok(html.includes('<h2>Rejected</h2>'));
+  assert.ok(html.includes('class="ring"'));
+  assert.ok(html.includes('class="kpi"'));
+  assert.ok(html.includes('data-tab="skills"'));
+  assert.ok(!html.includes('grade-chip'));
+  assert.ok(!html.includes('AI DECISION'));
+  assert.ok(!html.includes('shortlist-line'));
+  assert.ok(!html.includes('AI shortlist'));
 });
 
 test('renderAiReview derives skill lists from requirements when skills are absent', () => {
