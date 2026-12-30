@@ -62,6 +62,7 @@ If the provider omits `decision`, the server derives it from `score` (`select` a
 - re-runs privacy redaction defensively
 - best-effort in-memory limit of **120 requests per 10 minutes per IP** (`AI_RATE_LIMITED`)
 - upstream timeout via `AI_TIMEOUT_MS` (default 50 s, clamped 1–55 s); `vercel.json` sets function `maxDuration` to 60 s
+- transient direct-provider 5xx responses (500, 502, 503, 504, 529) are retried up to twice within the same timeout budget
 
 Errors use safe codes/messages without exposing keys: `AI_NOT_CONFIGURED`, `CONSENT_REQUIRED`, `CROSS_ORIGIN`, `JD_TOO_SHORT`, `JD_TOO_LONG`, `RESUME_TOO_SHORT`, `RESUME_TOO_LONG`, `AI_RATE_LIMITED`, `AI_AUTH_FAILED`, `AI_UPSTREAM`, `AI_BAD_RESPONSE`, `AI_BAD_JSON`, `AI_INCOMPLETE`, `AI_EMPTY`, `AI_PROMPT_TOO_LONG`, `AI_TIMEOUT`, `AI_UNREACHABLE`, and `AI_ERROR`.
 

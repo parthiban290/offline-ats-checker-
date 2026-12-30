@@ -517,6 +517,31 @@ function completeReview(overrides) {
 
   await withEnv({ AI_API_KEY: OPENAI_KEY }, async function () {
     I.resetRateLimit();
+    let calls = 0;
+    stubFetch(function () {
+      calls++;
+      if (calls === 1) return Promise.resolve(upstream(503, { error: 'overloaded' }));
+      return Promise.resolve(upstream(200, { choices: [{ message: { content: JSON.stringify(REVIEW) } }] }));
+    });
+    const r = await invoke({ body: PAYLOAD });
+    ok(r.status === 200 && calls === 2 && r.body.review.score === 82, 'direct 503 retries and succeeds', { status: r.status, calls: calls, body: r.body });
+  });
+
+  await withEnv({ AI_API_KEY: OPENAI_KEY }, async function () {
+    I.resetRateLimit();
+    let calls = 0;
+    stubFetch(function () {
+      calls++;
+      return Promise.resolve(upstream(503, { error: 'overloaded' }));
+    });
+    const r = await invoke({ body: PAYLOAD });
+    ok(r.status === 502 && r.body.code === 'AI_UPSTREAM' && calls === 3, 'persistent direct 503 retries twice then returns AI_UPSTREAM', { status: r.status, calls: calls, body: r.body });
+    ok(/temporarily unavailable \(HTTP 503\)/i.test(r.body.error), 'persistent 503 gives clear temporary-unavailable message', r.body);
+    ok(!r.raw.includes(OPENAI_KEY), 'persistent 503 does not leak key');
+  });
+
+  await withEnv({ AI_API_KEY: OPENAI_KEY }, async function () {
+    I.resetRateLimit();
     const r404 = await (async function () {
       stubFetch(function () { return Promise.resolve(upstream(404, { error: 'no such model' })); });
       return invoke({ body: PAYLOAD });

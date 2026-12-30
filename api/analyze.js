@@ -1164,25 +1164,37 @@ function extractDirectContent(protocol, data) {
 async function requestDirectReview(config, redacted, env) {
   const request = buildDirectRequest(config, redacted);
   const label = config.label || 'the AI provider';
-  const controller = new AbortController();
-  const timer = setTimeout(function () { controller.abort(); }, timeoutMs(env, config.provider));
+  const totalTimeout = timeoutMs(env, config.provider);
+  const startedAt = Date.now();
+  const retryStatuses = [500, 502, 503, 504, 529];
+  const retryDelays = [800, 1600];
   let response;
   let rawBody;
-  try {
-    response = await fetch(config.endpoint, {
-      method: 'POST',
-      headers: request.headers,
-      body: JSON.stringify(request.body),
-      signal: controller.signal
-    });
-    rawBody = await response.text();
-  } catch (err) {
-    if (err && err.name === 'AbortError') {
-      throw httpError(504, 'AI analysis timed out. Try again.', 'AI_TIMEOUT');
+  for (let attempt = 0; ; attempt++) {
+    const remaining = totalTimeout - (Date.now() - startedAt);
+    if (remaining <= 0) throw httpError(504, 'AI analysis timed out. Try again.', 'AI_TIMEOUT');
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, remaining);
+    try {
+      response = await fetch(config.endpoint, {
+        method: 'POST',
+        headers: request.headers,
+        body: JSON.stringify(request.body),
+        signal: controller.signal
+      });
+      rawBody = await response.text();
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw httpError(504, 'AI analysis timed out. Try again.', 'AI_TIMEOUT');
+      }
+      throw httpError(502, 'Could not reach ' + label + '. Check the provider status and try again.', 'AI_UNREACHABLE');
+    } finally {
+      clearTimeout(timer);
     }
-    throw httpError(502, 'Could not reach ' + label + '. Check the provider status and try again.', 'AI_UNREACHABLE');
-  } finally {
-    clearTimeout(timer);
+    if (response.ok || retryStatuses.indexOf(response.status) === -1 || attempt >= retryDelays.length) break;
+    const delay = retryDelays[attempt];
+    if (totalTimeout - (Date.now() - startedAt) <= delay + 1000) break;
+    await new Promise(function (resolve) { setTimeout(resolve, delay); });
   }
 
   if (!response.ok) {
@@ -1194,6 +1206,9 @@ async function requestDirectReview(config, redacted, env) {
       throw httpError(502, label + ' could not find the configured model. Check AI_MODEL and AI_PROVIDER.', 'AI_UPSTREAM');
     }
     if (response.status === 504) throw httpError(504, 'AI analysis timed out in ' + label + '. Try again.', 'AI_TIMEOUT');
+    if (response.status === 503) {
+      throw httpError(502, label + ' is temporarily unavailable (HTTP 503) after retrying. Wait a moment and click Analyze resume again.', 'AI_UPSTREAM');
+    }
     throw httpError(502, 'The AI provider returned HTTP ' + response.status + '. Check AI_PROVIDER, AI_MODEL, and provider availability.', 'AI_UPSTREAM');
   }
 
