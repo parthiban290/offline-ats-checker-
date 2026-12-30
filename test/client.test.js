@@ -35,7 +35,15 @@ function sample(overrides) {
     missing_requirements: [{ requirement: 'SQL', why: 'No SQL experience is shown.' }],
     strengths: ['Owns month-end close'],
     concerns: ['Limited SQL exposure'],
-    suggested_edits: [{ issue: 'Quantify reporting work', suggestion: 'Add report volume and time saved.' }]
+    suggested_edits: [{ issue: 'Quantify reporting work', suggestion: 'Add report volume and time saved.' }],
+    skills: {
+      tools: ['Excel', 'Power BI'],
+      languages: ['SQL'],
+      technical: ['Variance analysis'],
+      required: ['Advanced Excel', 'SQL', 'Power BI'],
+      matched: ['Advanced Excel', 'Power BI'],
+      gaps: ['SQL']
+    }
   }, overrides || {});
   return { review: review, model: 'test-model', routedVia: 'provider/model' };
 }
@@ -125,6 +133,8 @@ test('renderAiReview renders the complete AI result', () => {
   assert.ok(html.includes('data-ai-decision="select"'));
   assert.ok(html.includes('>84<'));
   assert.ok(html.includes('SELECT'));
+  assert.ok(html.includes('<h2>Selected</h2>'));
+  assert.ok(!html.includes('High risk of rejection'));
   assert.ok(html.includes('Strong finance analyst match.'));
   assert.ok(html.includes('Advanced Excel'));
   assert.ok(html.includes('Built monthly variance models.'));
@@ -132,8 +142,8 @@ test('renderAiReview renders the complete AI result', () => {
   assert.ok(html.includes('No SQL experience is shown.'));
   assert.ok(html.includes('Owns month-end close'));
   assert.ok(html.includes('Limited SQL exposure'));
-  assert.ok(html.includes('Quantify reporting work'));
-  assert.ok(html.includes('Add report volume and time saved.'));
+  assert.ok(!html.includes('Quantify reporting work'));
+  assert.ok(!html.includes('Add report volume and time saved.'));
   assert.ok(html.includes('test-model'));
   assert.ok(html.includes('provider/model'));
   assert.ok(html.includes('class="score-head"'));
@@ -141,13 +151,33 @@ test('renderAiReview renders the complete AI result', () => {
   assert.ok(html.includes('class="kpi"'));
   assert.ok(html.includes('AI DECISION: SELECT'));
   assert.ok(html.includes('AI matched requirements'));
+  assert.ok(html.includes('data-shortlist="select"'));
+  assert.ok(html.includes('AI shortlist'));
+  assert.ok(html.includes('data-tab="skills"'));
   assert.ok(html.includes('data-tab="matched"'));
   assert.ok(html.includes('data-tab="missing"'));
   assert.ok(html.includes('data-tab="strengths"'));
   assert.ok(html.includes('data-tab="concerns"'));
-  assert.ok(html.includes('data-tab="suggestions"'));
-  assert.ok(html.includes('data-pane="matched"'));
+  assert.ok(!html.includes('data-tab="suggestions"'));
+  assert.ok(!html.includes('Fix list'));
+  assert.ok(html.includes('data-pane="skills" role="tabpanel"'));
+  assert.ok(html.includes('data-pane="matched" role="tabpanel" hidden'));
   assert.ok(html.includes('data-pane="missing" role="tabpanel" hidden'));
+  assert.ok(html.includes('data-skill-group="matched"'));
+  assert.ok(html.includes('data-skill-group="gaps"'));
+  assert.ok(html.includes('data-skill-group="required"'));
+  assert.ok(html.includes('data-skill-group="tools"'));
+  assert.ok(html.includes('data-skill-group="languages"'));
+  assert.ok(html.includes('data-skill-group="technical"'));
+  assert.ok(html.includes('Matched skills'));
+  assert.ok(html.includes('Gap skills'));
+  assert.ok(html.includes('Required skills'));
+  assert.ok(html.includes('Tools'));
+  assert.ok(html.includes('Languages'));
+  assert.ok(html.includes('Technical skills'));
+  assert.ok(html.includes('Excel'));
+  assert.ok(html.includes('Power BI'));
+  assert.ok(html.includes('Variance analysis'));
   assert.ok(!html.includes('Keyword coverage'));
   assert.ok(!html.includes('What the ATS sees'));
 });
@@ -165,6 +195,9 @@ test('renderAiReview escapes untrusted AI text and clamps scores', () => {
   }));
   assert.ok(html.includes('>100<'), 'score clamps to 100');
   assert.ok(html.includes('REJECT'));
+  assert.ok(html.includes('<h2>Rejected</h2>'));
+  assert.ok(html.includes('data-shortlist="reject"'));
+  assert.ok(!html.includes('High risk of rejection'));
   assert.ok(!html.includes('<img src=x'));
   assert.ok(!html.includes('<script>x</script>'));
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
@@ -176,7 +209,19 @@ test('renderAiReview handles a wrapper with no review safely', () => {
   const html = A.renderAiReview(null);
   assert.ok(html.includes('data-ai-review="1"'));
   assert.ok(html.includes('No strengths returned.'));
+  assert.ok(html.includes('No matched skills returned.'));
   assert.ok(!html.includes('undefined'));
+  assert.ok(!html.includes('Fix list'));
+});
+
+test('renderAiReview derives skill lists from requirements when skills are absent', () => {
+  const html = A.renderAiReview(sample({ skills: undefined }));
+  assert.ok(html.includes('data-skill-group="matched"'));
+  assert.ok(html.includes('data-skill-group="gaps"'));
+  assert.ok(html.includes('Advanced Excel'));
+  assert.ok(html.includes('SQL'));
+  assert.ok(html.includes('No tools returned.'));
+  assert.ok(html.includes('data-skill-group="required"'));
 });
 
 test('reportText includes all AI sections and no local ATS sections', () => {
@@ -185,11 +230,18 @@ test('reportText includes all AI sections and no local ATS sections', () => {
   assert.ok(txt.includes('File: priya.docx'));
   assert.ok(txt.includes('SCORE: 84/100'));
   assert.ok(txt.includes('DECISION: SELECT'));
+  assert.ok(txt.includes('MATCHED SKILLS (2):'));
+  assert.ok(txt.includes('GAP SKILLS (1):'));
+  assert.ok(txt.includes('REQUIRED SKILLS (3):'));
+  assert.ok(txt.includes('TOOLS (2):'));
+  assert.ok(txt.includes('LANGUAGES (1):'));
+  assert.ok(txt.includes('TECHNICAL SKILLS (1):'));
   assert.ok(txt.includes('MATCHED REQUIREMENTS (1):'));
   assert.ok(txt.includes('MISSING REQUIREMENTS (1):'));
   assert.ok(txt.includes('STRENGTHS (1):'));
   assert.ok(txt.includes('CONCERNS (1):'));
-  assert.ok(txt.includes('SUGGESTED EDITS (1):'));
+  assert.ok(!txt.includes('SUGGESTED EDITS'));
+  assert.ok(!txt.includes('Quantify reporting work'));
   assert.ok(txt.includes('Advanced Excel — Built monthly variance models.'));
   assert.ok(!/human review required/i.test(txt));
   assert.ok(!/requirement coverage/i.test(txt));
