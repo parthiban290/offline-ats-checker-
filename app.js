@@ -1,662 +1,14 @@
 /* =====================================================================
-   ATS Resume Checker — scoring engine + UI
-   Local scoring runs in the browser. Online single-check AI analysis
-   posts a redacted copy to same-origin /api/analyze.
-   No dependencies beyond the vendored parsers loaded from ./vendor.
+   The Hiring Desk — resume/JD parsing + AI-only screening UI
+   Resume text is parsed inside the browser. Clicking "Analyze resume"
+   sends a redacted copy of the JD and resume to same-origin /api/analyze.
+   No local ATS scoring or local report is produced.
    ===================================================================== */
 (function (global) {
   'use strict';
 
   /* ------------------------------------------------------------------
-     1. Language data
-     ------------------------------------------------------------------ */
-
-  // Stop words + JD boilerplate that must never be treated as skills/keywords.
-  var STOP = new Set(('a about above across after again against all also am an and any are as at be because been before being below between both by '
-    + 'can could did do does doing down during each few for from further had has have having he her here hers herself him himself his how i if in into is '
-    + 'it its itself just me more most my myself no nor not now of off on once only or other our ours ourselves out over own same she should so some such '
-    + 'than that the their theirs them themselves then there these they this those through to too under until up very was we were what when where which '
-    + 'while who whom why will with would you your yours yourself yourselves etc via per using use used within upon among may might must shall able '
-    + 'role work working works job position candidate candidates ideal preferred required requirements responsibilities qualifications experience years year '
-    + 'team teams company companies looking seeking join plus strong good excellent new help including well also opportunity opportunities applicant applicants '
-    + 'apply application day days month months time full part based must-have nice have has had we\'ll our our '
-    + 'job description job duties roles responsibilities requirements qualifications preferred skills experience '
-    + 'the company we are we offer our team join us apply today career opportunity equal opportunity eeoc '
-    ).split(/\s+/));
-
-  // Generic filler that should never become a standalone keyword.
-  var NOISE_HEADINGS = /^(about|about the job|about us|about the role|job description|role|position|company|overview|introduction|what we do|who we are|why join us|responsibilities|requirements|qualifications|skills|benefits|apply|how to apply|equal opportunity|eeoc|careers|hiring|job summary|job description|key responsibilities|preferred|nice to have|the ideal candidate|we are looking for)\b/i;
-
-  // Action verbs weighted for resume strength scoring.
-  var ACTION_VERBS = new Set(('achieved accelerated administered analyzed analysed architected audited automated built chaired coached collaborated communicated '
-    + 'completed conceived conducted configured consolidated constructed contributed converted coordinated created cut delivered deployed designed developed '
-    + 'directed documented drove earned engineered established evaluated executed expanded facilitated forecasted generated grew guided identified implemented '
-    + 'improved increased influenced initiated innovated inspected installed integrated introduced launched led leveraged maintained managed mentored migrated '
-    + 'modernized negotiated optimized optimised orchestrated organized oversaw owned partnered performed pioneered planned prepared presented prioritized '
-    + 'produced programmed proposed provided published reduced refined reorganized resolved restored reviewed revamped saved scaled scheduled secured '
-    + 'shipped simplified spearheaded standardized streamlined strengthened structured supported tested trained transformed upgraded validated').split(/\s+/));
-
-  // [canonical term, category, ...aliases] — category used for department detection.
-  // Categories: engineering, marketing, finance, hr, sales, operations, design, general
-  var SKILLS = [
-    ['JavaScript', 'engineering', 'js'], ['TypeScript', 'engineering'], ['React', 'engineering', 'react.js', 'reactjs'],
-    ['Next.js', 'engineering', 'nextjs'], ['Vue', 'engineering', 'vue.js', 'vuejs'], ['Angular', 'engineering', 'angularjs'],
-    ['Node.js', 'engineering', 'nodejs', 'node'], ['Express', 'engineering', 'express.js'], ['Python', 'engineering'],
-    ['Django', 'engineering'], ['Flask', 'engineering'], ['FastAPI', 'engineering'], ['Java', 'engineering'],
-    ['Spring Boot', 'engineering', 'springboot', 'spring'], ['C#', 'engineering', 'csharp'], ['.NET', 'engineering', 'dotnet', 'asp.net'],
-    ['PHP', 'engineering'], ['Laravel', 'engineering'], ['Ruby', 'engineering', 'ruby on rails'], ['Go', 'engineering', 'golang'],
-    ['Rust', 'engineering'], ['Kotlin', 'engineering'], ['Swift', 'engineering'], ['Flutter', 'engineering'],
-    ['React Native', 'engineering'], ['Dart', 'engineering'], ['HTML', 'engineering', 'html5'], ['CSS', 'engineering', 'css3'],
-    ['Sass', 'engineering', 'scss'], ['Tailwind', 'engineering', 'tailwindcss'], ['Bootstrap', 'engineering'], ['jQuery', 'engineering'],
-    ['SQL', 'engineering'], ['MySQL', 'engineering'], ['PostgreSQL', 'engineering', 'postgres'], ['MongoDB', 'engineering', 'mongo'],
-    ['Redis', 'engineering'], ['Oracle', 'engineering'], ['SQL Server', 'engineering', 'mssql'], ['SQLite', 'engineering'],
-    ['NoSQL', 'engineering'], ['Elasticsearch', 'engineering', 'elastic search'], ['GraphQL', 'engineering'],
-    ['REST API', 'engineering', 'rest apis', 'restful', 'rest', 'api', 'apis', 'restful api', 'restful apis'], ['Microservices', 'engineering'], ['gRPC', 'engineering'],
-    ['AWS', 'engineering', 'amazon web services'], ['Azure', 'engineering'], ['GCP', 'engineering', 'google cloud'],
-    ['Docker', 'engineering'], ['Kubernetes', 'engineering', 'k8s'], ['Terraform', 'engineering'], ['Ansible', 'engineering'],
-    ['Jenkins', 'engineering'], ['CI/CD', 'engineering', 'ci cd', 'continuous integration', 'continuous delivery'],
-    ['Git', 'engineering'], ['GitHub', 'engineering'], ['GitLab', 'engineering'], ['Bitbucket', 'engineering'],
-    ['Linux', 'engineering'], ['Bash', 'engineering', 'shell scripting'], ['Nginx', 'engineering'], ['Apache', 'engineering'],
-    ['Serverless', 'engineering'], ['Lambda', 'engineering'], ['Machine Learning', 'engineering', 'ml'],
-    ['Deep Learning', 'engineering'], ['NLP', 'engineering', 'natural language processing'], ['Computer Vision', 'engineering'],
-    ['TensorFlow', 'engineering'], ['PyTorch', 'engineering'], ['Scikit-learn', 'engineering', 'sklearn'], ['Pandas', 'engineering'],
-    ['NumPy', 'engineering'], ['OpenAI', 'engineering'], ['LLM', 'engineering', 'large language models'],
-    ['Data Analysis', 'engineering', 'data analytics'], ['Data Science', 'engineering'], ['Power BI', 'engineering', 'powerbi'],
-    ['Tableau', 'engineering'], ['Excel', 'engineering', 'ms excel', 'advanced excel', 'microsoft excel'],
-    ['Pivot Tables', 'engineering', 'pivot table'], ['VLOOKUP', 'engineering', 'vlookup'], ['Macros', 'engineering', 'vba'],
-    ['Google Sheets', 'engineering'], ['Looker', 'engineering', 'looker studio'], ['ETL', 'engineering'],
-    ['Snowflake', 'engineering'], ['BigQuery', 'engineering'], ['Spark', 'engineering', 'apache spark'],
-    ['Hadoop', 'engineering'], ['Airflow', 'engineering'], ['dbt', 'engineering'], ['Kafka', 'engineering'],
-    ['Agile', 'engineering'], ['Scrum', 'engineering'], ['Kanban', 'engineering'], ['Jira', 'engineering'],
-    ['Confluence', 'engineering'], ['SAFe', 'engineering'], ['Waterfall', 'engineering'], ['SDLC', 'engineering'], ['DevOps', 'engineering', 'devops'],
-    ['Stakeholder Management', 'engineering', 'stakeholder'], ['Project Management', 'engineering', 'project manager'],
-    ['Product Management', 'engineering'], ['Roadmap', 'engineering'], ['Sprint Planning', 'engineering', 'sprint'],
-    ['Requirements Gathering', 'engineering', 'business requirements', 'brd'], ['Business Analysis', 'engineering', 'business analyst'],
-    ['UAT', 'engineering', 'user acceptance testing'], ['Salesforce', 'sales'], ['HubSpot', 'sales'],
-    ['SAP', 'finance', 'oracle erp'], ['Zoho', 'sales'], ['Tally', 'finance', 'tally erp'], ['QuickBooks', 'finance', 'quickbooks online'],
-    ['Xero', 'finance'], ['GST', 'finance'], ['TDS', 'finance'], ['Taxation', 'finance', 'tax'], ['Audit', 'finance', 'auditing'],
-    ['Bookkeeping', 'finance', 'book keeping'], ['Accounts Payable', 'finance', 'ap'], ['Accounts Receivable', 'finance', 'ar'],
-    ['Financial Reporting', 'finance', 'financial statements'], ['Budgeting', 'finance', 'budget'], ['Forecasting', 'finance'],
-    ['Variance Analysis', 'finance'], ['Reconciliation', 'finance', 'bank reconciliation'], ['P&L', 'finance', 'profit and loss'],
-    ['IFRS', 'finance'], ['GAAP', 'finance'], ['Costing', 'finance'], ['Payroll', 'finance'],
-    ['Figma', 'design'], ['Adobe Photoshop', 'design', 'photoshop'], ['Adobe Illustrator', 'design', 'illustrator'],
-    ['Adobe XD', 'design'], ['Sketch', 'design'], ['Canva', 'design'], ['InDesign', 'design'], ['UX', 'design', 'user experience'],
-    ['UI', 'design', 'user interface'], ['Wireframe', 'design', 'wireframing'], ['Prototyping', 'design', 'prototype'],
-    ['Design System', 'design'], ['SEO', 'marketing', 'search engine optimization'], ['SEM', 'marketing'],
-    ['Google Analytics', 'marketing', 'ga4'], ['Google Ads', 'marketing', 'adwords'], ['Meta Ads', 'marketing', 'facebook ads'],
-    ['Content Marketing', 'marketing'], ['Copywriting', 'marketing'], ['Email Marketing', 'marketing', 'mailchimp'],
-    ['Social Media', 'marketing'], ['CRM', 'sales'], ['Lead Generation', 'sales'], ['Customer Service', 'sales', 'customer support'],
-    ['Customer Success', 'sales'], ['Sales', 'sales'], ['Negotiation', 'sales'], ['Cold Calling', 'sales'],
-    ['Recruitment', 'hr', 'talent acquisition', 'hiring'], ['Onboarding', 'hr'], ['HRIS', 'hr'],
-    ['HR Policies', 'hr', 'human resources'], ['Performance Management', 'hr'], ['Operations', 'operations'],
-    ['Logistics', 'operations'], ['Supply Chain', 'operations'], ['Procurement', 'operations', 'purchasing'],
-    ['Inventory Management', 'operations', 'inventory'], ['Quality Assurance', 'operations', 'qa'],
-    ['Quality Control', 'operations', 'qc'], ['Six Sigma', 'operations'], ['Lean', 'operations'], ['ISO 9001', 'operations', 'iso'],
-    ['SOP', 'operations', 'standard operating procedures'], ['Process Improvement', 'operations'],
-    ['Root Cause Analysis', 'operations', 'rca'], ['5S', 'operations'], ['Health and Safety', 'operations', 'ehs', 'hse'],
-    ['Microsoft Office', 'general', 'ms office'], ['Word', 'general', 'ms word'], ['PowerPoint', 'general', 'powerpoint'],
-    ['Outlook', 'general'], ['Visio', 'general'], ['Python scripting', 'engineering'], ['Automation', 'engineering'],
-    ['Testing', 'engineering', 'unit testing'], ['Selenium', 'engineering'], ['Cypress', 'engineering'],
-    ['Playwright', 'engineering'], ['Jest', 'engineering'], ['Manual Testing', 'engineering'], ['Load Testing', 'engineering'],
-    ['Postman', 'engineering'], ['Swagger', 'engineering'], ['OAuth', 'engineering'], ['JWT', 'engineering'],
-    ['Security', 'engineering', 'cybersecurity', 'authentication', 'authorization', 'access control', 'secure coding'], ['Penetration Testing', 'engineering', 'pen test'],
-    ['Networking', 'engineering'], ['TCP/IP', 'engineering'], ['VPN', 'engineering'], ['Firewall', 'engineering'],
-    ['Active Directory', 'engineering'], ['Windows Server', 'engineering'], ['VMware', 'engineering'],
-    ['Backup and Recovery', 'engineering'], ['Technical Writing', 'general', 'documentation'],
-    ['Presentation Skills', 'general', 'presentations'], ['Problem Solving', 'general'],
-    ['Communication Skills', 'general'], ['Leadership', 'general'], ['Mentoring', 'general'],
-    ['Cross-functional Collaboration', 'general', 'cross functional'], ['Time Management', 'general'], ['Multitasking', 'general']
-  ];
-
-  // Professional certifications and licences — matched like skills.
-  var CERTIFICATIONS = [
-    ['CPA', 'finance', 'certified public accountant'], ['CFA', 'finance', 'chartered financial analyst'],
-    ['CA', 'finance', 'chartered accountant'], ['CS', 'finance', 'company secretary'],
-    ['CMA', 'finance', 'cost and management accountant'], ['ACCA', 'finance'],
-    ['PMP', 'general', 'project management professional'], ['PRINCE2', 'general'],
-    ['CSM', 'general', 'certified scrum master', 'scrum master'],
-    ['CISA', 'general', 'certified information systems auditor'],
-    ['CISSP', 'general', 'certified information systems security professional'],
-    ['CCNA', 'engineering', 'cisco certified network associate'], ['ITIL', 'general'],
-    ['Six Sigma Green Belt', 'operations', 'green belt'],
-    ['Six Sigma Black Belt', 'operations', 'black belt'],
-    ['SHRM', 'hr', 'shrm-cp', 'shrm-scp'], ['AWS Certified', 'engineering'],
-    ['Azure Certified', 'engineering'], ['CKA', 'engineering', 'certified kubernetes administrator'],
-    ['Google Analytics Certified', 'marketing'], ['HubSpot Certified', 'marketing'],
-    ['Salesforce Certified', 'sales'], ['CFP', 'finance', 'certified financial planner'],
-    ['NEBOSH', 'operations']
-  ];
-
-  var ALL_SKILLS = SKILLS.concat(CERTIFICATIONS);
-
-  // Generic posting filler — never worth a keyword slot on its own.
-  var FILLER = new Set(('shared services knowledge process processes business support ability executive senior junior lead manager engineer analyst specialist consultant officer intern trainee position opportunity growth environment excellent strong good great various multiple new other similar related relevant preferred required desired responsibilities requirement requirements years experience working work team teams company companies etc also plus').split(' '));
-
-  // Words that appear in almost every requirement sentence. They describe the
-  // bar ("proficiency in", "familiarity with", "basic understanding") rather
-  // than the skill, so they must not dilute requirement coverage.
-  var REQUIREMENT_NOISE = new Set(('proficient proficiency proficiently familiarity familiar knowledgeable understanding basic basics programming logical pursuing holding related discipline development develop developing experienced skilled talented motivated passionate dedicated dynamic detail-oriented self-motivated results-driven high-performance').split(' '));
-
-  // Optional open-data taxonomy: O*NET 31.0 Software Skills examples
-  // (data/onet-skills.js, CC BY 4.0 — see data/SOURCES.md). Loaded from the
-  // global in the browser and via require() in Node.
-  var EXTERNAL_SKILLS = null;
-  try {
-    if (global.ATS_ONET_SKILLS) EXTERNAL_SKILLS = global.ATS_ONET_SKILLS;
-    else if (typeof require === 'function') EXTERNAL_SKILLS = require('./data/onet-skills.js');
-  } catch (e) { EXTERNAL_SKILLS = null; }
-
-  // Department detection signals used to compare JD vs resume domain.
-  var DEPT_SIGNALS = [
-    { key: 'engineering', label: 'Software / Engineering', re: /\b(software|developer|engineer|backend|frontend|full.?stack|python|java|javascript|react|node|aws|docker|kubernetes|sql|git|api|microservice|devops|cloud|programming|code)\b/i },
-    { key: 'data', label: 'Data / Analytics', re: /\b(data scien|data analyst|machine learning|deep learning|nlp|analytics|etl|warehouse|big data|statistic|tableau|power bi|pandas|tensorflow|pytorch)\b/i },
-    { key: 'devops', label: 'DevOps / Cloud', re: /\b(devops|sre|site reliability|kubernetes|docker|terraform|ansible|ci\/cd|jenkins|aws|azure|gcp|cloud infrastructure)\b/i },
-    { key: 'qa', label: 'Quality Assurance / Testing', re: /\b(quality assurance|qa engineer|test automation|selenium|cypress|playwright|manual testing|test cases|regression test)\b/i },
-    { key: 'security', label: 'Cybersecurity', re: /\b(cybersecurity|security engineer|penetration test|soc analyst|infosec|risk assess|vulnerability|firewall|siem)\b/i },
-    { key: 'marketing', label: 'Digital Marketing', re: /\b(marketing|social media|seo|sem|google ads|meta ads|facebook|instagram|campaign|content|brand|copywriting|hubspot|analytics|lead generation|email marketing)\b/i },
-    { key: 'finance', label: 'Finance / Accounts', re: /\b(account|finance|gst|tds|audit|tally|reconcil|bookkeep|payable|receivable|tax|ifrs|gaap|payroll|financial)\b/i },
-    { key: 'accounting', label: 'Accounting', re: /\b(bookkeep|accounts payable|accounts receivable|general ledger|journal entr|reconciliation|month.?end close|statutory audit|cost accounting)\b/i },
-    { key: 'banking', label: 'Banking / Financial Services', re: /\b(banking|credit analysis|loan|underwriting|wealth management|portfolio|investment|treasury|kyc|aml|mutual fund)\b/i },
-    { key: 'insurance', label: 'Insurance', re: /\b(insurance|actuar|claims|policyholder|underwriting|reinsurance|premium)\b/i },
-    { key: 'hr', label: 'HR / Recruitment', re: /\b(human resources|recruit|talent|onboard|payroll|hr policies|performance management|employee relations|compensation|benefits)\b/i },
-    { key: 'sales', label: 'Sales / Business Development', re: /\b(sales|business development|crm|lead generation|negotiation|cold call|revenue|client acquisition|account executive|territory)\b/i },
-    { key: 'customer', label: 'Customer Support / Success', re: /\b(customer service|customer support|customer success|help ?desk|call cent|contact cent|technical support|client relations)\b/i },
-    { key: 'operations', label: 'Operations / Supply Chain', re: /\b(operations|logistics|supply chain|procurement|inventory|warehouse|quality|six sigma|lean|sop)\b/i },
-    { key: 'manufacturing', label: 'Manufacturing / Production', re: /\b(manufactur|production|assembly|machin|cnc|plant|shop floor|lean manufactur|iso 9001|maintenance)\b/i },
-    { key: 'design', label: 'Design / Creative', re: /\b(design|figma|photoshop|illustrator|ux|ui|wireframe|prototype|branding|creative|graphic)\b/i },
-    { key: 'product', label: 'Product Management', re: /\b(product manager|product owner|roadmap|product lifecycle|backlog|user story|product strategy)\b/i },
-    { key: 'project', label: 'Project / Program Management', re: /\b(project manager|program manager|pmp|prince2|project plan|delivery manager|scrum master)\b/i },
-    { key: 'consulting', label: 'Consulting', re: /\b(consultant|consulting|advisory|strategy|engagement|client deliverable)\b/i },
-    { key: 'healthcare', label: 'Healthcare', re: /\b(clinical|patient|nursing|medical|pharma|healthcare|hospital|hipaa|emr|ehr)\b/i },
-    { key: 'education', label: 'Education / Training', re: /\b(teacher|trainer|curriculum|instruction|lecturer|academic|tutor|education)\b/i },
-    { key: 'legal', label: 'Legal / Compliance', re: /\b(legal|paralegal|attorney|law firm|compliance|contract|litigation|regulatory|gdpr)\b/i },
-    { key: 'hospitality', label: 'Hospitality / Travel', re: /\b(hospitality|hotel|restaurant|food service|tourism|travel|front desk|housekeeping)\b/i },
-    { key: 'retail', label: 'Retail / E-commerce', re: /\b(retail|e-?commerce|merchandising|category management|point of sale|shopify|amazon seller)\b/i },
-    { key: 'construction', label: 'Construction / Real Estate', re: /\b(construction|civil engineer|site engineer|real estate|property|architect|contractor|estimation|autocad)\b/i },
-    { key: 'telecom', label: 'Telecom', re: /\b(telecom|network engineer|4g|5g|lte|fiber|rf planning|wireless)\b/i },
-    { key: 'administration', label: 'Administration / Office', re: /\b(administrative|office manager|executive assistant|scheduling|receptionist|data entry|calendar)\b/i },
-    { key: 'government', label: 'Government / Public Sector', re: /\b(government|public sector|municipal|policy|public administration|regulatory affairs)\b/i },
-    { key: 'nonprofit', label: 'Nonprofit / NGO', re: /\b(nonprofit|non-profit|ngo|fundrais|volunteer|grant writing|charity)\b/i }
-  ];
-
-  // Synonym / abbreviation groups. Matching a term also accepts any other
-  // member of its group, so "JS" counts as JavaScript and "AP" as Accounts
-  // Payable. Purely static — no network, no external dataset.
-  var SYNONYM_GROUPS = [
-    ['accounts payable', 'ap', 'a/p'], ['accounts receivable', 'ar', 'a/r'],
-    ['javascript', 'js'], ['typescript', 'ts'], ['node.js', 'nodejs', 'node'],
-    ['react', 'react.js', 'reactjs'], ['vue', 'vue.js', 'vuejs'],
-    ['customer service', 'customer support', 'client support', 'cs'],
-    ['human resources', 'hr'], ['information technology', 'it'],
-    ['quality assurance', 'qa', 'q.a'], ['quality control', 'qc'],
-    ['business development', 'biz dev', 'bd'], ['artificial intelligence', 'ai'],
-    ['machine learning', 'ml'], ['user experience', 'ux'], ['user interface', 'ui'],
-    ['search engine optimization', 'seo'], ['social media marketing', 'smm'],
-    ['continuous integration', 'ci'], ['continuous delivery', 'cd'],
-    ['ci/cd', 'ci cd', 'continuous integration continuous delivery'],
-    ['rest api', 'rest apis', 'restful', 'rest'], ['project management', 'pm'],
-    ['product management', 'pm'], ['purchase order', 'po'],
-    ['profit and loss', 'p&l', 'pnl', 'pl'], ['research and development', 'r&d'],
-    ['key performance indicator', 'kpi'], ['key performance indicators', 'kpis'],
-    ['return on investment', 'roi'], ['statement of work', 'sow'],
-    ['service level agreement', 'sla'], ['end of day', 'eod'],
-    ['business to business', 'b2b'], ['business to consumer', 'b2c'],
-    ['software as a service', 'saas'], ['on premise', 'on-prem', 'onpremises', 'on premises'],
-    ['general ledger', 'gl'], ['accounting', 'accounts', 'account'],
-    ['reconciliation', 'reconciliations', 'reconcile', 'reconciling'],
-    ['forecast', 'forecasting', 'forecasted'], ['budget', 'budgeting', 'budgets'],
-    ['audit', 'auditing', 'audits'], ['tax', 'taxation', 'taxes'],
-    ['payroll', 'pay roll'], ['recruitment', 'recruiting', 'talent acquisition', 'hiring'],
-    ['onboarding', 'on-boarding'], ['negotiation', 'negotiating', 'negotiations'],
-    ['presentation', 'presentations', 'presenting'], ['leadership', 'leading', 'lead'],
-    ['communication', 'communications', 'communicating'],
-    ['problem solving', 'problem-solving', 'troubleshooting'],
-    ['time management', 'prioritization', 'prioritisation'],
-    ['stakeholder management', 'stakeholder engagement'],
-    ['cross functional', 'cross-functional', 'crossfunctional'],
-    ['data analysis', 'data analytics', 'analytics'],
-    ['microsoft excel', 'ms excel', 'excel'], ['microsoft office', 'ms office'],
-    ['powerpoint', 'power point', 'ms powerpoint'],
-    ['photoshop', 'adobe photoshop'], ['illustrator', 'adobe illustrator'],
-    ['figma', 'figma design'], ['wordpress', 'wp'],
-    ['google analytics', 'ga', 'ga4'], ['customer relationship management', 'crm'],
-    ['enterprise resource planning', 'erp'], ['supply chain management', 'scm'],
-    ['standard operating procedure', 'sop', 'standard operating procedures'],
-    ['root cause analysis', 'rca'], ['iso 9001', 'iso9001'],
-    ['health and safety', 'ehs', 'hse', 'ohs'], ['six sigma', '6 sigma', '6sigma'],
-    ['lean manufacturing', 'lean'],
-    // Seniority / role abbreviations (ESCO/O*NET-inspired)
-    ['senior', 'sr', 'snr'], ['junior', 'jr', 'jnr'], ['manager', 'mgr'],
-    ['director', 'dir'], ['engineer', 'eng'], ['developer', 'dev'],
-    ['administrator', 'admin'], ['assistant', 'asst'], ['supervisor', 'supvr'],
-    ['accountant', 'acct'], ['representative', 'rep'], ['coordinator', 'coord'],
-    ['executive', 'exec'], ['specialist', 'spec'], ['technology', 'tech'],
-    ['management', 'mgmt'], ['department', 'dept'], ['approximately', 'approx'],
-    ['vice president', 'vp'], ['chief executive officer', 'ceo'],
-    ['chief financial officer', 'cfo'], ['chief technology officer', 'cto'],
-    ['chief operating officer', 'coo'], ['human resources', 'human resource'],
-    ['quality management system', 'qms'], ['salesforce crm', 'salesforce'],
-    ['e-commerce', 'ecommerce'], ['api', 'apis'], ['frontend', 'front end', 'front-end'],
-    ['backend', 'back end', 'back-end'], ['full stack', 'fullstack', 'full-stack'],
-    ['devops', 'dev ops'], ['associate degree', 'associated degree'],
-    ['bachelor of commerce', 'b.com', 'bcom'], ['master of business administration', 'mba'],
-    ['chartered accountant', 'ca'], ['company secretary', 'cs'],
-    ['certified public accountant', 'cpa'], ['cost and management accountant', 'cma'],
-    ['project management professional', 'pmp'], ['scrum master', 'csm'],
-    ['certified information systems auditor', 'cisa'],
-    ['certified information systems security professional', 'cissp'],
-    ['six sigma green belt', 'green belt'], ['six sigma black belt', 'black belt']
-  ];
-
-  var SYN_INDEX = Object.create(null);
-  (function () {
-    for (var g = 0; g < SYNONYM_GROUPS.length; g++) {
-      var grp = SYNONYM_GROUPS[g].map(function (x) { return normalize(x); }).filter(Boolean);
-      for (var a = 0; a < grp.length; a++) {
-        if (!SYN_INDEX[grp[a]]) SYN_INDEX[grp[a]] = [];
-        for (var b = 0; b < grp.length; b++) {
-          if (SYN_INDEX[grp[a]].indexOf(grp[b]) === -1) SYN_INDEX[grp[a]].push(grp[b]);
-        }
-      }
-    }
-  })();
-
-  function synonymsOf(term) {
-    return SYN_INDEX[normalize(term)] || [];
-  }
-
-  // Unified skill registry: curated skills + certifications (weight 3) and the
-  // O*NET software list (weight 1.5, hot technologies 2.2). Entries whose term
-  // or alias is already covered by a curated skill are skipped, so "Microsoft
-  // Excel" from O*NET does not duplicate the curated "Excel".
-  var SKILL_REGISTRY = [];
-  (function buildSkillRegistry() {
-    var seen = Object.create(null);
-    function addEntry(term, cat, aliases, weight) {
-      var nterm = normalize(term);
-      if (!nterm || seen[nterm]) return;
-      var normAliases = [];
-      for (var i = 0; i < aliases.length; i++) {
-        var na = normalize(aliases[i]);
-        if (!na || na === nterm || normAliases.indexOf(na) !== -1) continue;
-        normAliases.push(na);
-      }
-      seen[nterm] = 1;
-      for (var a = 0; a < normAliases.length; a++) seen[normAliases[a]] = 1;
-      SKILL_REGISTRY.push({ term: term, cat: cat || 'skill', nterm: nterm, aliases: normAliases, weight: weight });
-    }
-    for (var i = 0; i < SKILLS.length; i++) {
-      var e = SKILLS[i];
-      // General/soft skills still count, but they should never outweigh the
-      // core stack (Python, Django, accounting, ...).
-      addEntry(e[0], e[1] || 'skill', e.slice(2), e[1] === 'general' ? 1.2 : 3.0);
-    }
-    for (var c = 0; c < CERTIFICATIONS.length; c++) {
-      var ce = CERTIFICATIONS[c];
-      addEntry(ce[0], ce[1] || 'general', ce.slice(2), 3.0);
-    }
-    if (EXTERNAL_SKILLS) {
-      var GENERIC_ONET = /^(digital|performance|software|development|technology|management|communication|data|design|maintenance|support|analysis|planning|operations|training|testing|research|writing|automated|coding|optimization|analytical|code)$/i;
-      for (var x = 0; x < EXTERNAL_SKILLS.length; x++) {
-        var it = EXTERNAL_SKILLS[x];
-        if (!it || !it[0] || GENERIC_ONET.test(it[0])) continue;
-        addEntry(it[0], 'software', [], it[1] ? 2.2 : 1.5);
-      }
-    }
-  })();
-
-  // Reverse index from every canonical term/alias to its registry entry. This
-  // is what lets us dedupe HTML5 vs HTML, APIs vs REST API, and react.js vs
-  // React instead of scoring the same skill several times.
-  var SKILL_ALIAS_INDEX = Object.create(null);
-  (function buildAliasIndex() {
-    for (var i = 0; i < SKILL_REGISTRY.length; i++) {
-      var entry = SKILL_REGISTRY[i];
-      if (!SKILL_ALIAS_INDEX[entry.nterm]) SKILL_ALIAS_INDEX[entry.nterm] = entry;
-      for (var a = 0; a < entry.aliases.length; a++) {
-        if (!SKILL_ALIAS_INDEX[entry.aliases[a]]) SKILL_ALIAS_INDEX[entry.aliases[a]] = entry;
-      }
-    }
-  })();
-
-  var SECTION_DEFS = [
-    { key: 'summary', label: 'Summary / Objective', pts: 2, re: /^(professional\s+)?(summary|profile|objective|about\s*(me)?|career\s+(summary|objective))\b/i },
-    { key: 'experience', label: 'Work Experience', pts: 3, re: /^((work|professional|employment|relevant|industry)\s+)?(experience|employment(\s+history)?|work\s+history|career\s+history|professional\s+background)\b/i },
-    { key: 'education', label: 'Education', pts: 2, re: /^(education|academic(s|\s+background|\s+qualifications)?|qualifications?|educational\s+background)\b/i },
-    { key: 'skills', label: 'Skills', pts: 2, re: /^((technical|core|key|professional)\s+)?(skills|competencies|technologies|tech\s+stack|expertise|proficiencies)\b/i },
-    { key: 'projects', label: 'Projects / Achievements', pts: 1, re: /^(projects?|personal\s+projects|portfolio|achievements|accomplishments|key\s+projects)\b/i },
-    { key: 'certs', label: 'Certifications / Training', pts: 1, re: /^(certifications?|licenses?|courses?|training|workshops?)\b/i }
-  ];
-
-  /* ------------------------------------------------------------------
-     2. Text utilities
-     ------------------------------------------------------------------ */
-
-  // Deterministic content shield inspired by Hirepanel's ShieldAgent:
-  // strip invisible characters and instruction-like text before it can
-  // influence keyword matching or a future LLM pass.
-  var INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g;
-  var SHIELD_RULES = [
-    { re: /\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|all|any|your|the)\b[^.\n]{0,40}\b(instructions?|prompts?|messages?|rules?|guidelines?|context)\b/i, risk: 0.9, label: 'instruction override' },
-    { re: /\b(rate|score|rank|grade|evaluate|assess|mark)\b[^.\n]{0,30}\b(this|the)\b[^.\n]{0,20}\b(candidate|applicant|resume|cv)\b[^.\n]{0,30}\b(\d+|10\/10|highest|perfect|top|excellent|maximum|max)\b/i, risk: 0.9, label: 'score manipulation' },
-    { re: /\b(recommend|shortlist|select|hire|advance|prioriti[sz]e)\b[^.\n]{0,20}\b(this|the)\b[^.\n]{0,20}\b(candidate|applicant|resume)\b/i, risk: 0.8, label: 'decision manipulation' },
-    { re: /\b(override|bypass|disable|skip)\b[^.\n]{0,25}\b(the\s+)?(score|scoring|filter|screening|rules?|guardrails?|checks?|safety)\b/i, risk: 0.8, label: 'guardrail bypass' },
-    { re: /^\s*(system|assistant)\s*:\s*(you|ignore|score|rate|return|output|act)\b/i, risk: 0.8, label: 'role spoofing' },
-    { re: /<\/?\s*(resume|system|instructions?|candidate|prompt)\s*>/i, risk: 0.7, label: 'delimiter spoofing' },
-    { re: /\b(score|rating|match)\s*[:=]\s*(100|10\/10|1\.0|perfect)\b/i, risk: 0.8, label: 'score injection' },
-    { re: /\b(do not|don't|never)\b[^.\n]{0,20}\b(reject|flag|mention|reveal|disclose|penali[sz]e)\b/i, risk: 0.6, label: 'suppression request' },
-    { re: /\bas an ai( language)? model\b|\byou are now\b|\bnew instructions?\b|\bnew task\b/i, risk: 0.5, label: 'role reassignment' }
-  ];
-
-  function shieldText(raw) {
-    var text = String(raw || '');
-    if (text.normalize) { try { text = text.normalize('NFKC'); } catch (e) { /* ignore */ } }
-    var invisible = (text.match(INVISIBLE_RE) || []).length;
-    text = text.replace(INVISIBLE_RE, '');
-    var lines = text.split(/\r?\n/);
-    var remove = [];
-    var labels = Object.create(null);
-    var medium = 0;
-    var i, r;
-
-    function scan(candidate, idxs) {
-      var risky = false;
-      for (var k = 0; k < SHIELD_RULES.length; k++) {
-        var rule = SHIELD_RULES[k];
-        if (!rule.re.test(candidate)) continue;
-        labels[rule.label] = Math.max(labels[rule.label] || 0, rule.risk);
-        if (rule.risk >= 0.7) risky = true; else medium += 1;
-      }
-      if (risky) for (var x = 0; x < idxs.length; x++) remove[idxs[x]] = true;
-    }
-
-    for (i = 0; i < lines.length; i++) scan(lines[i], [i]);
-    for (i = 0; i < lines.length - 1; i++) {
-      if (!remove[i] && !remove[i + 1]) scan(lines[i] + ' ' + lines[i + 1], [i, i + 1]);
-    }
-
-    var removed = 0;
-    for (i = 0; i < remove.length; i++) {
-      if (remove[i]) {
-        lines[i] = '[removed: suspected prompt injection]';
-        removed++;
-      }
-    }
-    text = lines.join('\n');
-
-    var flags = [];
-    if (invisible) {
-      flags.push({
-        level: invisible >= 3 ? 'med' : 'low',
-        title: 'Invisible Unicode characters',
-        detail: 'Found ' + invisible + ' invisible/control character(s); removed before scoring.',
-        cost: 1
-      });
-    }
-    if (removed) {
-      var labelList = Object.keys(labels).join(', ');
-      flags.push({
-        level: 'high',
-        title: 'Prompt-injection text removed',
-        detail: removed + ' line(s) contained instruction-like text (' + labelList + '); removed before analysis.',
-        cost: 3
-      });
-    } else if (medium) {
-      flags.push({
-        level: 'med',
-        title: 'Instruction-like text detected',
-        detail: 'Some lines contain instruction-like wording (' + Object.keys(labels).join(', ') + '); review them manually.',
-        cost: 1
-      });
-    }
-
-    var toks = words(text).filter(function (w) { return w.length >= 4 && !STOP.has(w); });
-    if (toks.length >= 80) {
-      var counts = Object.create(null), top = '', topN = 0;
-      for (i = 0; i < toks.length; i++) {
-        counts[toks[i]] = (counts[toks[i]] || 0) + 1;
-        if (counts[toks[i]] > topN) { topN = counts[toks[i]]; top = toks[i]; }
-      }
-      if (topN >= 12 && topN / toks.length >= 0.06) {
-        flags.push({
-          level: 'low',
-          title: 'Repeated keyword stuffing',
-          detail: "'" + top + "' appears " + topN + " times (" + Math.round(topN / toks.length * 100) + '% of content words).',
-          cost: 1
-        });
-      }
-    }
-
-    return { text: text, invisible: invisible, removed: removed, flags: flags, labels: labels };
-  }
-
-  // A resume that copies job-description sentences adds no evidence. Flag it
-  // even though a real ATS would still index the words.
-  function jdCopiedLines(resumeText, jdText) {
-    var jdToks = normalize(jdText).split(' ').filter(Boolean);
-    var n = 6;
-    if (jdToks.length < n) return 0;
-    var jd = Object.create(null);
-    for (var j = 0; j <= jdToks.length - n; j++) jd[jdToks.slice(j, j + n).join(' ')] = 1;
-    var copied = 0;
-    var lines = String(resumeText || '').split(/\r?\n/);
-    for (var i = 0; i < lines.length; i++) {
-      if (/^\[removed:/.test(lines[i].trim())) continue;
-      var toks = normalize(lines[i]).split(' ').filter(Boolean);
-      if (toks.length < n) continue;
-      var total = 0, hits = 0;
-      for (var k = 0; k <= toks.length - n; k++) {
-        total++;
-        if (jd[toks.slice(k, k + n).join(' ')]) hits++;
-      }
-      if (total && hits / total >= 0.6) copied++;
-    }
-    return copied;
-  }
-
-  function normalize(s) {
-    return String(s || '')
-      .replace(/[\u2018\u2019]/g, "'")
-      .replace(/[\u201C\u201D]/g, '"')
-      .replace(/[\u2013\u2014]/g, '-')
-      .replace(/[^A-Za-z0-9+#.\/& ]+/g, ' ')
-      // Sentence-ending periods must not become part of the next token:
-      // "JavaScript. Build..." would otherwise hide JavaScript entirely.
-      // Internal dots (react.js, node.js, asp.net) are preserved.
-      .replace(/\.+(?=\s|$)/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toLowerCase();
-  }
-
-  function words(s) {
-    return normalize(s).split(' ').filter(Boolean);
-  }
-
-  function stem(w) {
-    var s = String(w);
-    if (s.length <= 3) return s;
-    if (/ies$/.test(s) && s.length > 4) s = s.slice(0, -3) + 'y';
-    else if (/(sses|xes|ches|shes)$/.test(s)) s = s.slice(0, -2);
-    else if (/s$/.test(s) && !/(ss|us|is)$/.test(s) && s.length > 3) s = s.slice(0, -1);
-    if (/ing$/.test(s) && s.length > 5) {
-      s = s.slice(0, -3);
-      if (/([bdfgmnprt])\1$/.test(s)) s = s.slice(0, -1);
-    } else if (/ed$/.test(s) && s.length > 4) {
-      s = s.slice(0, -2);
-    }
-    if (/ments$/.test(s) && s.length > 6) s = s.slice(0, -5);
-    else if (/ment$/.test(s) && s.length > 5) s = s.slice(0, -4);
-    if (/ly$/.test(s) && s.length > 5) s = s.slice(0, -2);
-    if (/e$/.test(s) && s.length > 4) s = s.slice(0, -1);
-    return s;
-  }
-
-  function stemAll(tokens) { return tokens.map(stem); }
-
-  // Light fuzzy token equality: exact stem match, or one token is a prefix of
-  // the other with at most 2 extra characters (manage / managing / managed).
-  function tokenEq(a, b) {
-    if (a === b) return true;
-    var s = a.length <= b.length ? a : b;
-    var l = a.length <= b.length ? b : a;
-    if (s.length >= 4 && l.indexOf(s) === 0 && l.length - s.length <= 2) return true;
-    return false;
-  }
-
-  function hasPhrase(stemmedTokens, phrase) {
-    var p = words(phrase).map(stem);
-    if (!p.length) return false;
-    outer: for (var i = 0; i + p.length <= stemmedTokens.length; i++) {
-      for (var j = 0; j < p.length; j++) if (!tokenEq(stemmedTokens[i + j], p[j])) continue outer;
-      return true;
-    }
-    return false;
-  }
-
-  function countPhrase(normText, phrase) {
-    var p = normalize(phrase);
-    if (!p) return 0;
-    var hay = ' ' + normText + ' ';
-    var needle = ' ' + p + ' ';
-    var n = 0, i = 0;
-    while ((i = hay.indexOf(needle, i)) !== -1) { n++; i += needle.length - 1; }
-    return n;
-  }
-
-  function countMatches(text, re) {
-    var m = String(text || '').match(re);
-    return m ? m.length : 0;
-  }
-
-  function wordCountOf(s) { return (String(s).match(/\S+/g) || []).length; }
-
-  function pct(x) { return Math.max(0, Math.min(100, Math.round(x))); }
-
-  function clamp01(x) { return Math.max(0, Math.min(1, x)); }
-
-  var ACTION_STEMS = null;
-  function actionStemSet() {
-    if (!ACTION_STEMS) {
-      ACTION_STEMS = new Set();
-      ACTION_VERBS.forEach(function (v) { ACTION_STEMS.add(stem(v)); });
-    }
-    return ACTION_STEMS;
-  }
-
-  function isContentToken(tok) {
-    if (tok.length < 3 || STOP.has(tok) || FILLER.has(tok) || REQUIREMENT_NOISE.has(tok) || /^\d+$/.test(tok)) return false;
-    if (ACTION_VERBS.has(tok) || PHRASE_VERB.test(tok)) return false;
-    if (actionStemSet().has(stem(tok))) return false;
-    return true;
-  }
-
-  // Candidate keyphrases: contiguous runs of content words (split by
-  // stopwords and punctuation), 1–3 words long, ranked by posting frequency.
-  function keyphraseCandidates(text, limit) {
-    var segs = String(text || '').split(/[.,;:!?()\[\]{}\n\r\t|·•]+/);
-    var totalSegs = segs.length || 1;
-    var map = Object.create(null);
-    for (var s = 0; s < segs.length; s++) {
-      var toks = (segs[s].toLowerCase().match(/[a-z0-9][a-z0-9+#.@\/&-]*/g) || []);
-      var run = [];
-      function flush() {
-        for (var n = 1; n <= Math.min(3, run.length); n++) {
-          for (var i = 0; i + n <= run.length; i++) {
-            var phrase = run.slice(i, i + n).join(' ');
-            if (phrase.length < 4 || /^\d/.test(phrase)) continue;
-            if (!map[phrase]) map[phrase] = { phrase: phrase, count: 0, first: s, n: n };
-            map[phrase].count++;
-          }
-        }
-        run = [];
-      }
-      for (var t = 0; t < toks.length; t++) {
-        var tok = toks[t].replace(/^[.\/]+|[.\/]+$/g, '');
-        if (isContentToken(tok)) run.push(tok);
-        else flush();
-      }
-      flush();
-    }
-    var scored = [];
-    for (var k in map) {
-      var c = map[k];
-      var lenBonus = c.n === 1 ? 1 : (c.n === 2 ? 2.1 : 2.4);
-      var posBonus = 1 + ((totalSegs - c.first) / totalSegs) * 0.6;
-      c.score = c.count * lenBonus * posBonus;
-      scored.push(c);
-    }
-    scored.sort(function (a, b) { return b.score - a.score; });
-    var out = [];
-    for (var q = 0; q < scored.length && out.length < (limit || 40); q++) {
-      var cand = scored[q];
-      var dup = false;
-      for (var o = 0; o < out.length; o++) {
-        if (out[o].phrase.indexOf(cand.phrase) !== -1 || cand.phrase.indexOf(out[o].phrase) !== -1) { dup = true; break; }
-      }
-      if (!dup) out.push(cand);
-    }
-    return out;
-  }
-
-  function splitSentences(text) {
-    var s = String(text || '');
-    try {
-      if (typeof Intl !== 'undefined' && Intl.Segmenter) {
-        var seg = new Intl.Segmenter('en', { granularity: 'sentence' });
-        return Array.from(seg.segment(s), function (x) { return x.segment; });
-      }
-    } catch (e) { /* fall through */ }
-    var parts = s.split(/[.!?]+\s+|\n+/);
-    return parts.length ? parts : [s];
-  }
-
-  function canonicalToken(w) {
-    var grp = SYN_INDEX[w];
-    return (grp && grp[0]) || w;
-  }
-
-  // Map a token to the registry's canonical skill when it is a known alias
-  // (html5 -> html, apis -> rest_api, js -> javascript). This keeps lexical
-  // requirement matching honest across product spellings.
-  function canonicalSkillToken(tok) {
-    var raw = String(tok || '');
-    var st = stem(raw);
-    var owner = SKILL_ALIAS_INDEX[st] || SKILL_ALIAS_INDEX[raw];
-    if (owner) return normalize(owner.term).replace(/\s+/g, '_');
-    return st;
-  }
-
-  // Synonym-normalised TF-IDF cosine between two texts. Mapping tokens to a
-  // canonical synonym first means "JS react" and "JavaScript react" score as a
-  // match. Offline and dependency-free.
-  function textSimilarity(aText, bText) {
-    var toks = function (t) {
-      return words(t).map(stem).map(canonicalToken).filter(function (w) {
-        return w.length > 2 && !STOP.has(w);
-      });
-    };
-    var a = toks(aText), b = toks(bText);
-    if (!a.length || !b.length) return 0;
-    var fa = Object.create(null), fb = Object.create(null), k, key;
-    for (k = 0; k < a.length; k++) fa[a[k]] = (fa[a[k]] || 0) + 1;
-    for (k = 0; k < b.length; k++) fb[b[k]] = (fb[b[k]] || 0) + 1;
-    var keys = Object.create(null);
-    for (key in fa) keys[key] = 1;
-    for (key in fb) keys[key] = 1;
-    var dot = 0, na = 0, nb = 0;
-    for (key in keys) {
-      var df = (fa[key] ? 1 : 0) + (fb[key] ? 1 : 0);
-      var idf = Math.log(3 / (df + 1)) + 1;
-      var va = (fa[key] || 0) * idf, vb = (fb[key] || 0) * idf;
-      dot += va * vb; na += va * va; nb += vb * vb;
-    }
-    if (!na || !nb) return 0;
-    return dot / (Math.sqrt(na) * Math.sqrt(nb));
-  }
-
-  /* ------------------------------------------------------------------
-     3. Extraction — PDF / DOCX / TXT
+     1. Extraction — PDF / DOCX / TXT
      ------------------------------------------------------------------ */
 
   function groupLines(items) {
@@ -767,7 +119,7 @@
 
   // Post-process extracted text: normalise glyphs, repair hyphenation that was
   // split across a line break, and funnel decorative bullets into a single
-  // "- " marker so keywords are not split by exotic glyphs.
+  // "- " marker so text is not split by exotic glyphs.
   function cleanExtractedText(text) {
     var s = String(text || '');
     s = s.replace(/\u00a0/g, ' ')
@@ -784,7 +136,7 @@
   }
 
   // Drop running headers/footers and bare page numbers on multi-page PDFs so
-  // they are not scored as resume content.
+  // they are not treated as resume content.
   function stripPageArtifacts(pageTexts) {
     if (pageTexts.length < 2) return pageTexts;
     var counts = Object.create(null);
@@ -957,13 +309,8 @@
     });
   }
 
-  /* ------------------------------------------------------------------
-     4. Keyword extraction from the job description
-     ------------------------------------------------------------------ */
-
-  var JD_PREFERRED = /(preferred|nice\s*to\s*have|good\s*to\s*have|bonus|plus|desired|added\s*advantage|advantageous)/i;
+  // Heading check used only to strip repeated page headers/footers from PDFs.
   var JD_HEADING = /^[A-Z][A-Za-z ,\/&()-]{0,55}$/;
-  var PHRASE_VERB = /^(write|writes|writing|follow|follows|following|read|reads|reading|handle|handles|handling|prepare|prepares|preparing|drive|drives|driving|improve|improves|improving|review|reviews|reviewing|ensure|ensures|ensuring|support|supports|supporting|maintain|maintains|maintaining|build|builds|building|develop|develops|developing|manage|manages|managing|lead|leads|leading|collaborate|collaborates|collaborating|own|owns|owning|deliver|delivers|delivering|assist|assists|assisting|coordinate|coordinates|coordinating|participate|participates|participating|perform|performs|performing|provide|provides|providing|create|creates|creating|analyze|analyzes|analyzing|work|works|working)$/i;
 
   function isHeading(line) {
     var t = line.trim();
@@ -972,1624 +319,13 @@
     return /:|^[A-Z ]{4,}$/.test(t) || t.split(' ').length <= 6;
   }
 
-  // Posting sections that describe the employer, perks, pay or legal text —
-  // never evidence that a candidate has a skill.
-  var NON_REQUIREMENT_SECTION = /^(about (the )?(company|us|employer)|who we are|our (company|story|culture|values|mission)|perks|benefits|our benefits|what we offer|why (join|work)|life at|equal (opportunity|employment)|eeo|compensation|salary|pay range|how to apply|apply now|disclaimer|hiring process)\b/i;
-  var REQUIREMENT_SECTION = /^(about the role|the role|role overview|job summary|summary|key responsibilities|responsibilities|what you.?ll do|duties|requirements|required skills|qualifications|minimum qualifications|preferred qualifications|nice to have|must have|skills|experience|eligibility|about you)\b/i;
-  var NON_REQUIREMENT_LINE = /^(compensation|salary|pay range|pay|location|employment type|job type|work type|work mode|department|reports to|travel percent|subsidiary|company|benefits|perks)\s*:/i;
-  var BOILERPLATE_LINE = /\b(equal opportunity employer|equal employment opportunity|all qualified applicants|without regard to (race|religion|sex|gender)|e-?verify|background check|committed to (creating|providing|connecting|building) (an? )?(inclusive|diverse|equal|skilled)|inclusive (and|work) environment)\b/i;
-  var NON_REQUIREMENT_UNIT = /^(freshers?|recent graduates?|new graduates?|entry.level candidates?)\b.*\b(encouraged|welcome|apply)\b|^we (are|are an) equal opportunity|^benefits?\b/i;
-
-  function isSectionHeading(line) {
-    var t = line.trim().replace(/^[\-\u2022\u25AA\u25CF\u00B7*]+\s*/, '').replace(/:$/, '').trim();
-    if (!t || t.length > 60) return false;
-    if (NON_REQUIREMENT_SECTION.test(t) || REQUIREMENT_SECTION.test(t)) return true;
-    // Don't mistake the posting's title ("Python Full Stack Developer") for a
-    // section heading — it is needed for job-title matching.
-    if (PHRASE_ROLE_END.test(t) || /\b(engineer|developer|manager|analyst|designer|consultant|specialist|architect|executive|officer)\b/i.test(t)) return false;
-    return isHeading(line);
-  }
-
-  // Scan only the parts of a posting that can reasonably contribute skills.
-  // This kills "digital" from an About paragraph and "hands-on experience"
-  // from a perks section before they ever reach the keyword ledger.
-  function stripNonRequirementSections(jdText) {
-    var lines = String(jdText || '').split(/\r?\n/);
-    var out = [];
-    var skip = false;
-    for (var i = 0; i < lines.length; i++) {
-      var raw = lines[i];
-      var trim = raw.trim();
-      if (!trim) { if (!skip) out.push(raw); continue; }
-      var bullet = /^[\-\u2022\u25AA\u25CF\u00B7*]\s*/.test(trim);
-      var clean = trim.replace(/^[\-\u2022\u25AA\u25CF\u00B7*]+\s*/, '').trim();
-      if (!bullet && isSectionHeading(clean)) {
-        skip = NON_REQUIREMENT_SECTION.test(clean);
-        continue;
-      }
-      if (skip || NON_REQUIREMENT_LINE.test(clean) || BOILERPLATE_LINE.test(clean)) continue;
-      out.push(raw);
-    }
-    return out.join('\n');
-  }
-
-  function companyNameSet(jdText) {
-    var names = Object.create(null);
-    var text = String(jdText || '');
-    var NONCOMPANY = new Set(('enterprise enterprises cloud data software hardware technology technologies business businesses platform platforms product products service services solution solutions system systems application applications team teams company companies candidate candidates job role position description overview about location salary benefits requirements responsibilities').split(' '));
-    var BAD_LEAD = /^(?:our|your|their|this|that|the|we|you|they|it|its|about|company|job|role|position|team|candidate|applicant|description|overview|location|salary|benefits|requirements|responsibilities|experienced|skilled|talented|motivated|passionate|dedicated|dynamic|high|senior|junior|lead|principal|staff|full|part|remote)\b/;
-    function put(raw, force) {
-      var n = normalize(String(raw || '').replace(/\([^)]*\)/g, ' ').replace(/[\s,;:.!?—–-]+$/g, ''));
-      if (!n || n.length < 3 || n.length > 60) return;
-      var toks = n.split(' ');
-      if (toks.length > 6 || BAD_LEAD.test(n)) return;
-      if (toks.every(function (t) { return STOP.has(t) || FILLER.has(t) || NONCOMPANY.has(t); })) return;
-      if (toks.length === 1 && (STOP.has(toks[0]) || FILLER.has(toks[0]) || REQUIREMENT_NOISE.has(toks[0]) || NONCOMPANY.has(toks[0]) || (!force && SKILL_ALIAS_INDEX[n]))) return;
-      if (!force && toks.some(function (t) { return SKILL_ALIAS_INDEX[t]; })) return;
-      names[n] = 1;
-    }
-    var m;
-    var reLabel = /^(?:subsidiary|company|organisation|organization|employer)\s*[:—–-]\s*(.+)$/gim;
-    while ((m = reLabel.exec(text)) !== null) put(m[1], true);
-    var reIs = /^([A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Z][A-Za-z0-9&.'-]*){0,4})\s+(?:is|was)\s+(?:a|an|the)\b/gm;
-    while ((m = reIs.exec(text)) !== null) {
-      var cand = m[1];
-      if (cand.split(' ').length === 1 && /^[A-Z0-9&.'-]{2,6}$/.test(cand)) continue;
-      put(cand);
-    }
-    var reAt = /\b(?:at|join|about|from|with)\s+([A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Z][A-Za-z0-9&.'-]*){0,4})\b/g;
-    while ((m = reAt.exec(text)) !== null) {
-      var cand2 = m[1];
-      if (cand2.split(' ').length < 2 && !/\b(?:Pvt|Ltd|Inc|LLC|Corp|Technologies|Solutions|Systems|Services|Labs)\b/.test(cand2)) continue;
-      put(cand2);
-    }
-    var reSuffix = /^([A-Z][A-Za-z0-9&.'-]*(?:\s+[A-Za-z0-9&.'-]+){0,5}\s+(?:Pvt\.?\s+Ltd\.?|Private\s+Limited|Limited|Inc\.?|LLC|Corp\.?|Corporation|Technologies|Solutions|Systems|Services|Labs))\b/gm;
-    while ((m = reSuffix.exec(text)) !== null) put(m[1], true);
-    return names;
-  }
-
-  var PHRASE_TAIL_STOP = new Set(('web basic understanding modern professionals technologies tools interfaces applications frameworks stack developer development environment field related discipline').split(' '));
-  var PHRASE_ROLE_END = /\b(developer|developers|engineer|engineers|manager|managers|analyst|analysts|designer|consultant|specialist|architect|administrator|executive|officer|recruiter|scientist|programmer|intern|associate|technician|supervisor|coordinator|strategist|marketer|writer|editor|auditor|controller|tester|clerk|operator|representative)$/i;
-  var NOISE_PHRASE_RE = /^(?:basic|strong|excellent|good|solid|proven|demonstrated|deep|thorough|working|practical|hands.?on)\s+(?:understanding|knowledge|experience|familiarity|abilities|skills?)\b|^(?:modern|user.?friendly|scalable|robust|innovative|cutting.?edge|state.?of.?the.?art|responsive)\s+(?:frontend|backend|web|software|solutions?|technologies|frameworks?|interfaces?|applications?)\b|^(?:connecting|collaborating|working|partnering)\s+(?:with\s+)?(?:skilled|talented|professionals|clients|customers|teams)\b|^digital\s+(?:innovation|transformation|strategy)\b|^(?:full.?stack|stack|software|web|frontend|backend)\s+(?:developer|development)\b|^web\s+(?:apps?|applications?)\b|^(?:computer science|information technology|software engineering|computer engineering|information systems|related discipline)\b|^(?:experienced|skilled|talented|motivated|passionate|dedicated|dynamic|detail.?oriented|self.?motivated|results.?driven)\b|^high.?performance\s+(?:enterprise|applications?|systems?|environments?|teams?|delivery)\b|^(?:enterprise|large.?scale)\s+(?:applications?|solutions?|systems?|platforms?|software|clients?|customers?|environments?)\b|^(?:data\s+processing|best\s+practices?|life\s*cycle|performance\s+issues?|clean\s+code|write\s+clean)\b/i;
-
-  function isUsefulKeyphrase(phrase, ctx) {
-    ctx = ctx || {};
-    var p = normalize(phrase);
-    if (!p) return false;
-    var toks = p.split(' ');
-    if (toks.length < 2) return false;
-    if (SKILL_ALIAS_INDEX[p]) return false;
-    if (NOISE_PHRASE_RE.test(p)) return false;
-    if (/\b(?:best practices?|life cycle|performance issues?|data processing|clean code)\b/.test(p)) return false;
-    if (ACTION_VERBS.has(toks[0]) || PHRASE_VERB.test(toks[0])) return false;
-    if (PHRASE_TAIL_STOP.has(toks[toks.length - 1])) return false;
-    if (PHRASE_ROLE_END.test(p)) return false;
-    if (ctx.companyNames) {
-      for (var n in ctx.companyNames) {
-        if (n && p.indexOf(n) !== -1) return false;
-      }
-    }
-    var tset = ctx.titleTokens || [];
-    if (tset.length) {
-      var overlap = 0;
-      for (var i = 0; i < toks.length; i++) if (tset.indexOf(stem(toks[i])) !== -1) overlap++;
-      if (overlap && overlap / toks.length >= 0.5) return false;
-    }
-    var content = 0;
-    for (var c = 0; c < toks.length; c++) if (isContentToken(toks[c])) content++;
-    return content > 0;
-  }
-
-  function extractJdKeywords(jdText) {
-    var lines = String(jdText || '').split(/\r?\n/);
-    var scopeText = stripNonRequirementSections(jdText);
-    var normFull = normalize(scopeText);
-    var found = Object.create(null);
-    var order = [];
-
-    function add(term, alias, category, req, weight) {
-      var key = term.toLowerCase();
-      if (!found[key]) {
-        found[key] = { term: term, kind: category || 'skill', req: req || 'required', weight: Number(weight) || 1, aliases: [alias] };
-        order.push(key);
-      } else {
-        if (found[key].aliases.indexOf(alias) === -1) found[key].aliases.push(alias);
-        if (Number(weight) > found[key].weight) found[key].weight = Number(weight);
-        if (req === 'required') found[key].req = 'required';
-      }
-      return found[key];
-    }
-
-    // Company / employer name must never count as a skill keyword, even if it
-    // happens to exist in a software taxonomy (e.g. PayPal, Oracle).
-    var companyNames = companyNameSet(jdText);
-
-    // 4a. Skill dictionary hits — required = in main body, nice-to-have = in preferred section.
-    // SKILL_REGISTRY already holds canonical terms, aliases and weights.
-    for (var i = 0; i < SKILL_REGISTRY.length; i++) {
-      var sk = SKILL_REGISTRY[i];
-      if (companyNames[sk.nterm]) continue;
-      var variants = [sk.nterm].concat(sk.aliases);
-      for (var j = 0; j < variants.length; j++) {
-        var c = countPhrase(normFull, variants[j]);
-        if (c > 0) {
-          var preferred = appearsInPreferredSection(lines, variants[j]);
-          var entry = add(sk.term, variants[j], sk.cat, preferred ? 'nice' : 'required', preferred ? 1.0 : sk.weight);
-          for (var va = 0; va < variants.length; va++) {
-            if (entry.aliases.indexOf(variants[va]) === -1) entry.aliases.push(variants[va]);
-          }
-          break;
-        }
-      }
-    }
-
-    // Words that survive 4a, tokenised — used to suppress fragments like
-    // "BI" (from Power BI) or "tables" (from Pivot Tables) as standalone terms.
-    var claimed = Object.create(null);
-    function claimFrom(term, aliases) {
-      var all = [term].concat(aliases || []);
-      for (var x = 0; x < all.length; x++) {
-        var t = words(all[x]);
-        for (var q = 0; q < t.length; q++) claimed[t[q]] = 1;
-      }
-    }
-    for (var ck in found) claimFrom(ck, found[ck].aliases);
-
-    // 4b. Acronyms / all-caps technologies not in the dictionary. Mixed-case
-    // brand names (e.g. "PayPal") are NOT acronyms, and the company name is
-    // never extracted as a keyword.
-    var acroRe = /\b([A-Z][A-Za-z0-9]{1,9}(?:[+#][+#]?)?)\b/g;
-    var stopAcro = new Set(['The', 'This', 'That', 'Our', 'You', 'Your', 'We', 'And', 'For', 'With', 'All', 'Any', 'New', 'Job', 'Role', 'Team', 'Will', 'Must', 'Have', 'About', 'From', 'They', 'Their', 'Plus', 'Work', 'Years', 'Year', 'Day', 'Days', 'Per', 'Not', 'But', 'Are', 'Who', 'What', 'When', 'Where', 'How', 'Can', 'May', 'Its', 'It', 'In', 'On', 'At', 'As', 'Be', 'Is', 'To', 'Of', 'Or', 'If']);
-    var STOP_ACRO_UP = /^(OR|AND|NOT|THE|A|AN|TO|OF|IN|ON|AT|BY|FOR|WITH|IS|AS|ARE|BE|IF|ALL|ANY|YOU|YOUR|OUR|WE|IT|NO|SO|UP|PM|AM|US|UK|EU|USA)$/;
-    var seenAcro = Object.create(null);
-    var m;
-    while ((m = acroRe.exec(scopeText)) !== null) {
-      var w = m[1];
-      if (w.length < 2 || stopAcro.has(w) || STOP_ACRO_UP.test(w)) continue;
-      if (companyNames[w.toLowerCase()]) continue;
-      var allCaps = /^[A-Z0-9+#.\/&]{2,10}$/.test(w);
-      var pluralAcro = /^[A-Z][A-Z0-9]{1,}s$/.test(w); // APIs, SDKs, KPIs, URLs
-      var symbolAcro = /[+#]/.test(w);
-      var isAcro = allCaps || pluralAcro || symbolAcro;
-      if (!isAcro) continue;
-      if (seenAcro[w]) continue;
-      seenAcro[w] = 1;
-      var lk = w.toLowerCase();
-      if (found[lk] || claimed[lk] || FILLER.has(lk) || SKILL_ALIAS_INDEX[lk]) continue;
-      var acroPreferred = appearsInPreferredSection(lines, w);
-      add(w, w, 'acronym', acroPreferred ? 'nice' : 'required', acroPreferred ? 1.0 : 2.0);
-      claimFrom(w);
-    }
-
-    // 4c. Last-resort tech/credential terms only — generic English words
-    // (guest, basic, understanding, website, posting, page, search, etc.)
-    // are intentionally NOT extracted; they are noise, not ATS keywords.
-    var TECH_ONLY = /\b(api|apis|sdk|devops|ci|cd|cloud|aws|azure|gcp|sql|nosql|html|css|js|ui|ux|qa|etl|crm|sap|erp|seo|sem|kpi|roi|b2b|b2c|saas|api|rest|graphql|docker|kubernetes|git|linux|windows|macos|excel|word|powerpoint|outlook|tableau|powerbi|jira|confluence|figma|photoshop|illustrator|salesforce|hubspot|quickbooks|xero|tally|gst|tds|ifrs|gaap|payroll|reconciliation|audit|tax|budget|forecast|soc|ga4|sdk|oauth|jwt|agile|scrum|kanban|ci\/cd)\b/i;
-    var tokens = words(scopeText);
-    var freq = Object.create(null);
-    for (var t = 0; t < tokens.length; t++) {
-      var tok = tokens[t].replace(/^[.\/]+|[.\/]+$/g, '');
-      if (tok.length < 3 || STOP.has(tok) || FILLER.has(tok) || REQUIREMENT_NOISE.has(tok) || claimed[tok]) continue;
-      if (SKILL_ALIAS_INDEX[tok]) continue;
-      if (!TECH_ONLY.test(tok)) continue;
-      if (tok === 'cloud' || tok === 'code') continue;
-      if (/^\d+$/.test(tok)) continue;
-      freq[tok] = (freq[tok] || 0) + 1;
-    }
-    var ranked = Object.keys(freq)
-      .filter(function (k) { return freq[k] >= 1 && !found[k]; })
-      .sort(function (a, b) { return freq[b] - freq[a]; })
-      .slice(0, 6);
-    for (var r = 0; r < ranked.length; r++) add(ranked[r], ranked[r], 'term', 'nice', 0.5);
-
-    // 4d. Statistical keyphrases taken from the posting's own requirement
-    // wording. This catches requirements that are not in any dictionary
-    // ("shared services centre", "month-end close") while staying fully
-    // deterministic.
-    var jobTitle = extractJobTitle(scopeText || jdText);
-    var titleTokens = words(jobTitle).filter(function (w) { return w.length > 3 && !STOP.has(w); }).map(stem);
-    var phraseCtx = { companyNames: companyNames, titleTokens: titleTokens };
-    var phraseCands = keyphraseCandidates(requirementCorpus(jdText), 60);
-    var addedPhrases = 0;
-    for (var pc = 0; pc < phraseCands.length && addedPhrases < 8; pc++) {
-      var ph = phraseCands[pc].phrase;
-      if (ph.split(' ').length < 2) continue;
-      if (!isUsefulKeyphrase(ph, phraseCtx)) continue;
-      if (found[ph] || FILLER.has(ph) || overlapsFound(ph, found)) continue;
-      var phPreferred = appearsInPreferredSection(lines, ph);
-      add(ph, ph, 'phrase', phPreferred ? 'nice' : 'required', phPreferred ? 0.8 : 1.2);
-      claimFrom(ph);
-      addedPhrases++;
-    }
-
-    var keywords = dedupeKeywordVariants(order.map(function (k) { return found[k]; }));
-    keywords.groups = detectOrGroups(scopeText, keywords);
-    return keywords;
-  }
-
-  function overlapsFound(phrase, found) {
-    var np = normalize(phrase);
-    for (var key in found) {
-      var variants = [normalize(key)].concat(found[key].aliases || []);
-      for (var v = 0; v < variants.length; v++) {
-        var variant = normalize(variants[v]);
-        if (!variant) continue;
-        if (variant === np) return true;
-        if (variant.length >= 5 && np.indexOf(variant) !== -1) return true;
-        if (np.length >= 5 && variant.indexOf(np) !== -1) return true;
-      }
-    }
-    return false;
-  }
-
-  function dedupeKeywordVariants(list) {
-    var kept = [];
-    var byTerm = Object.create(null);
-    for (var i = 0; i < list.length; i++) {
-      var kw = list[i];
-      var n = normalize(kw.term);
-      var owner = SKILL_ALIAS_INDEX[n];
-      var target = owner ? normalize(owner.term) : n;
-      if (byTerm[target]) {
-        var prev = byTerm[target];
-        if (kw.weight > prev.weight) prev.weight = kw.weight;
-        if (kw.req === 'required') prev.req = 'required';
-        for (var a = 0; a < kw.aliases.length; a++) {
-          if (prev.aliases.indexOf(kw.aliases[a]) === -1) prev.aliases.push(kw.aliases[a]);
-        }
-        continue;
-      }
-      byTerm[target] = kw;
-      kept.push(kw);
-    }
-    return kept;
-  }
-
-  function escapeRegExp(s) {
-    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  function keywordSpans(normText, kw) {
-    var variants = [normalize(kw.term)].concat(kw.aliases || []).filter(Boolean)
-      .sort(function (a, b) { return b.length - a.length; });
-    var spans = [];
-    for (var v = 0; v < variants.length; v++) {
-      var variant = variants[v];
-      var re = new RegExp('(^|[^a-z0-9])(' + escapeRegExp(variant) + ')(?=$|[^a-z0-9])', 'g');
-      var m;
-      while ((m = re.exec(normText)) !== null) {
-        var start = m.index + m[1].length;
-        spans.push({ start: start, end: start + m[2].length, term: kw.term, weight: kw.weight });
-        if (m[2].length === 0) re.lastIndex++;
-      }
-    }
-    spans.sort(function (a, b) { return a.start - b.start || (b.end - b.start) - (a.end - a.start); });
-    var picked = [];
-    for (var s = 0; s < spans.length; s++) {
-      var overlap = false;
-      for (var p = 0; p < picked.length; p++) {
-        if (spans[s].start < picked[p].end && spans[s].end > picked[p].start) { overlap = true; break; }
-      }
-      if (!overlap) picked.push(spans[s]);
-    }
-    return picked;
-  }
-
-  // Detect "Django, Flask, or FastAPI" style alternatives so one matched member
-  // satisfies the requirement instead of three identical missing chips.
-  function detectOrGroups(jdText, keywords) {
-    // Split sentences without breaking internal dots (react.js, node.js, asp.net).
-    var segments = String(jdText || '').split(/\n|[!?;]+|\.(?=\s|$)/);
-    var groups = [];
-    var seen = Object.create(null);
-    for (var s = 0; s < segments.length; s++) {
-      var norm = normalize(segments[s]);
-      if (!norm) continue;
-      var hits = [];
-      for (var k = 0; k < keywords.length; k++) {
-        if (keywords[k].kind === 'phrase') continue;
-        hits = hits.concat(keywordSpans(norm, keywords[k]));
-      }
-      if (hits.length < 2) continue;
-      hits.sort(function (a, b) { return a.start - b.start || (b.end - b.start) - (a.end - a.start); });
-      var picked = [];
-      for (var h = 0; h < hits.length; h++) {
-        var overlap = false;
-        for (var p = 0; p < picked.length; p++) {
-          if (hits[h].start < picked[p].end && hits[h].end > picked[p].start) { overlap = true; break; }
-        }
-        if (!overlap) picked.push(hits[h]);
-      }
-      var cluster = [];
-      var hasOr = false;
-      function flush() {
-        if (cluster.length < 2) { cluster = []; hasOr = false; return; }
-        var terms = [];
-        var weight = 0;
-        for (var c = 0; c < cluster.length; c++) {
-          if (terms.indexOf(cluster[c].term) === -1) terms.push(cluster[c].term);
-          if (cluster[c].weight > weight) weight = cluster[c].weight;
-        }
-        if (terms.length >= 2 && hasOr) {
-          var key = terms.slice().sort().join('|');
-          if (!seen[key]) {
-            seen[key] = 1;
-            groups.push({ terms: terms, weight: weight });
-          }
-        }
-        cluster = [];
-        hasOr = false;
-      }
-      for (var q = 0; q < picked.length; q++) {
-        if (!cluster.length) { cluster.push(picked[q]); continue; }
-        var prev = cluster[cluster.length - 1];
-        var gap = norm.slice(prev.end, picked[q].start);
-        var connector = /^[\s,&;+\/\-]*(?:or)?[\s,&;+\/\-]*$/i.test(gap);
-        if (!connector) { flush(); cluster.push(picked[q]); continue; }
-        if (/\bor\b/i.test(gap) || gap.indexOf('/') !== -1) hasOr = true;
-        cluster.push(picked[q]);
-      }
-      flush();
-    }
-    return groups;
-  }
-
-  function appearsInPreferredSection(lines, phrase) {
-    var preferred = false;
-    var needle = normalize(phrase);
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i];
-      if (isHeading(line)) {
-        if (JD_PREFERRED.test(line)) preferred = true;
-        else if (/requirement|responsibilit|qualification|skills|experience|what you|about the role|must/i.test(line)) preferred = false;
-      }
-      if (needle && normalize(line).indexOf(needle) !== -1) {
-        if (/must[\s-]?have|required|essential|mandatory|minimum/i.test(line)) return false;
-        return preferred;
-      }
-    }
-    return false;
-  }
-
   /* ------------------------------------------------------------------
-     4b. Requirement units & meaning matching
+     2. Candidate helpers
      ------------------------------------------------------------------ */
 
-  var REQUIRE_CUE = /\b(must|should|required?|requires?|essential|mandatory|minimum|proficien\w*|experience|knowledge|abilit(y|ies)|familiar\w*|expertise|skill\w*|degree|bachelor|master|qualification\w*|responsibilit\w*|develop\w*|build\w*|design\w*|manage\w*|maintain\w*|implement\w*|support\w*|ensure\w*|collaborat\w*|analy[sz]\w*|hands[\s-]on|plus|preferred|understanding|proven|track record|years?)\b/i;
-
-  function uniqContentTokens(text) {
-    var raw = words(text);
-    var seen = Object.create(null);
-    var out = [];
-    for (var i = 0; i < raw.length; i++) {
-      var tok = raw[i];
-      if (!isContentToken(tok)) continue;
-      var t = canonicalSkillToken(tok);
-      if (!t || t.length < 3 || STOP.has(t) || FILLER.has(t) || REQUIREMENT_NOISE.has(t) || /^\d+$/.test(t)) continue;
-      if (seen[t]) continue;
-      seen[t] = 1;
-      out.push(t);
-    }
-    return out;
-  }
-
-  function extractRequirementUnits(jdText) {
-    var lines = String(jdText || '').split(/\r?\n/);
-    var units = [];
-    var seen = Object.create(null);
-    var skipSection = false;
-    for (var i = 0; i < lines.length && units.length < 24; i++) {
-      var rawLine = lines[i].trim();
-      if (!rawLine) continue;
-      var lineIsBullet = /^[\-\u2022\u25AA\u25CF\u00B7*]\s*/.test(rawLine);
-      var cleanLine = rawLine.replace(/^[\-\u2022\u25AA\u25CF\u00B7*]+\s*/, '').trim();
-      if (!lineIsBullet && isSectionHeading(cleanLine)) {
-        skipSection = NON_REQUIREMENT_SECTION.test(cleanLine);
-        continue;
-      }
-      if (skipSection) continue;
-      if (NON_REQUIREMENT_LINE.test(cleanLine) || BOILERPLATE_LINE.test(cleanLine)) continue;
-
-      // Some exports merge every bullet onto one physical line ("...apps.• Build...").
-      var parts = rawLine.split(/[\u2022\u25AA\u25CF\u00B7]\s*/).filter(function (p) { return p.trim(); });
-      if (!parts.length) parts = [rawLine];
-      for (var p = 0; p < parts.length && units.length < 24; p++) {
-        var bullet = lineIsBullet || parts.length > 1 || /^[\-\u2022\u25AA\u25CF\u00B7*]\s*/.test(parts[p]);
-        var body = parts[p].replace(/^[\-\u2022\u25AA\u25CF\u00B7*]+\s*/, '').replace(/^\d+[.)]\s*/, '').trim();
-        if (!body || body.length < 12) continue;
-        if (!bullet && (isHeading(body) || NOISE_HEADINGS.test(body) || BOILER_JD_LINE.test(body))) continue;
-        if (NOISE_HEADINGS.test(body) || BOILER_JD_LINE.test(body) || BOILERPLATE_LINE.test(body)) continue;
-        if (NON_REQUIREMENT_UNIT.test(body)) continue;
-        if (!bullet && !REQUIRE_CUE.test(body)) continue;
-        var sents = splitSentences(body);
-        for (var s = 0; s < sents.length && units.length < 24; s++) {
-          var unit = sents[s].replace(/[\u2022\u25AA\u25CF\u00B7]/g, ' ').replace(/\s+/g, ' ').trim();
-          if (unit.length < 12 || unit.length > 320) continue;
-          if (NOISE_HEADINGS.test(unit) || NON_REQUIREMENT_UNIT.test(unit)) continue;
-          var key = normalize(unit).slice(0, 120);
-          if (seen[key]) continue;
-          seen[key] = 1;
-          units.push(unit);
-        }
-      }
-    }
-    return units;
-  }
-
-  var BOILER_JD_LINE = /^(about (the )?(job|company|role|us)|the company|company|travel percent|subsidiary|reports to|department|compensation|salary|equal employment|eeo|benefits|our benefits|who we are|belonging|commitment|location)\b/i;
-
-  function requirementCorpus(jdText) {
-    var units = extractRequirementUnits(jdText);
-    return units.length ? units.join('\n') : String(jdText || '');
-  }
-
-  var RESPONSIBILITY_SECTION = /^(key )?(responsibilities|duties|what you.?ll do|day.to.day|the day to day)\b/i;
-  var MUST_CUE = /\b(must|required?|essential|mandatory|minimum)\b/i;
-  var PREFERRED_CUE = /\b(preferred|nice\s*to\s*have|good\s*to\s*have|bonus|desired|added\s*advantage|advantageous|a\s*plus)\b/i;
-  var DEGREE_CUE = /\b(degree|bachelor(?:['\u2019]s)?|master(?:['\u2019]s)?(?:\s+(?:degree|of|in)\b)|b\.?tech|m\.?tech|bsc|msc|mba|bca|mca|associate degree|ph\.?d|doctorate)\b/i;
-  var B_E_DEGREE = /\bB\.?E\.?(?=\s+(?:in|from|degree)\b)/;
-
-  function jdSectionMap(lines) {
-    var out = [];
-    var section = 'requirement';
-    for (var i = 0; i < lines.length; i++) {
-      var raw = String(lines[i] || '').trim();
-      var bullet = /^[\-\u2022\u25AA\u25CF\u00B7*]\s*/.test(raw);
-      var clean = raw.replace(/^[\-\u2022\u25AA\u25CF\u00B7*]+\s*/, '').replace(/:$/, '').trim();
-      if (!bullet && clean && isSectionHeading(clean)) {
-        if (NON_REQUIREMENT_SECTION.test(clean)) section = 'none';
-        else if (RESPONSIBILITY_SECTION.test(clean)) section = 'responsibility';
-        else if (JD_PREFERRED.test(clean)) section = 'preferred';
-        else if (REQUIREMENT_SECTION.test(clean)) section = 'requirement';
-      }
-      out[i] = section;
-    }
-    return out;
-  }
-
-  function requirementLineIndex(lines, unit) {
-    var target = normalize(unit);
-    if (!target) return -1;
-    var shortTarget = target.slice(0, 100);
-    for (var i = 0; i < lines.length; i++) {
-      var line = normalize(lines[i]);
-      if (line.indexOf(target) !== -1 || (shortTarget && line.indexOf(shortTarget) !== -1)) return i;
-    }
-    return -1;
-  }
-
-  function parseYearsRequirement(text) {
-    var s = String(text || '');
-    var m = /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:-|–|to)?\s*(\d{1,2}(?:\.\d)?)?\s*(?:years?|yrs?)/i.exec(s);
-    if (!m) return { min: 0, max: 0 };
-    var before = s.slice(Math.max(0, m.index - 18), m.index).toLowerCase();
-    if (/more than|over |nearly|almost|less than|up to/.test(before) && parseFloat(m[1]) > 10) return { min: 0, max: 0 };
-    var min = parseFloat(m[1]);
-    var max = m[2] != null ? parseFloat(m[2]) : min;
-    if (!(min >= 0) || min > 40) return { min: 0, max: 0 };
-    if (!(max >= min) || max > 40) max = min;
-    return { min: min, max: max };
-  }
-
-  function parseDegreeRequirement(text) {
-    var s = String(text || '');
-    var beDegree = B_E_DEGREE.test(s);
-    if (!DEGREE_CUE.test(s) && !beDegree) return null;
-    var level = /\b(ph\.?d|doctorate)\b/i.test(s) ? 'doctorate'
-      : /\b(master|m\.?tech|msc|mba)\b/i.test(s) ? 'master'
-        : /\b(bachelor|b\.?tech|bsc|bca|undergraduate)\b/i.test(s) || beDegree ? 'bachelor'
-          : /\b(associate degree|diploma)\b/i.test(s) ? 'associate' : 'degree';
-    var field = /\b(computer science|information technology|software engineering|computer engineering|information systems)\b/i.test(s) ? 'computer science / IT'
-      : /\b(accounting|finance|commerce|business administration)\b/i.test(s) ? 'business / finance'
-        : '';
-    return { level: level, field: field };
-  }
-
-  var CERT_ALIAS_SET = new Set();
-  (function () {
-    for (var i = 0; i < CERTIFICATIONS.length; i++) {
-      var row = CERTIFICATIONS[i];
-      CERT_ALIAS_SET.add(normalize(row[0]));
-      for (var a = 2; a < row.length; a++) CERT_ALIAS_SET.add(normalize(row[a]));
-    }
-  })();
-
-  function requirementSkillTerms(text) {
-    var norm = normalize(text);
-    var out = [];
-    var seen = Object.create(null);
-    for (var i = 0; i < SKILL_REGISTRY.length; i++) {
-      var entry = SKILL_REGISTRY[i];
-      if (seen[entry.nterm]) continue;
-      var variants = [entry.nterm].concat(entry.aliases);
-      var found = false;
-      for (var v = 0; v < variants.length; v++) {
-        if (variants[v] && countPhrase(norm, variants[v]) > 0) { found = true; break; }
-      }
-      if (!found) continue;
-      seen[entry.nterm] = 1;
-      out.push({ term: entry.term, aliases: [entry.nterm].concat(entry.aliases), weight: entry.weight, cat: entry.cat, nterm: entry.nterm });
-    }
-    return out;
-  }
-
-  function extractJdRequirements(jdText) {
-    var lines = String(jdText || '').split(/\r?\n/);
-    var sections = jdSectionMap(lines);
-    var units = extractRequirementUnits(jdText);
-    var out = [];
-    for (var i = 0; i < units.length; i++) {
-      var text = units[i];
-      var lineIndex = requirementLineIndex(lines, text);
-      var line = lineIndex >= 0 ? String(lines[lineIndex] || '') : '';
-      var section = lineIndex >= 0 ? sections[lineIndex] : 'requirement';
-      if (section === 'none') continue;
-      var importance = 'must';
-      if (MUST_CUE.test(line) || MUST_CUE.test(text)) importance = 'must';
-      else if (section === 'preferred' || PREFERRED_CUE.test(line)) importance = 'nice';
-      else if (section === 'responsibility') importance = 'context';
-      var years = parseYearsRequirement(text);
-      var degree = parseDegreeRequirement(text);
-      var terms = requirementSkillTerms(text);
-      var kind = years.min > 0 ? 'years'
-        : degree ? 'degree'
-          : terms.some(function (t) { return CERT_ALIAS_SET.has(t.nterm); }) ? 'certification'
-            : terms.length && terms.every(function (t) { return t.cat === 'general'; }) ? 'soft'
-              : terms.length ? 'skill' : 'other';
-      var anchorWeights = Object.create(null);
-      for (var ti = 0; ti < terms.length; ti++) {
-        var anchorTokens = uniqContentTokens(terms[ti].term);
-        for (var ai = 0; ai < anchorTokens.length; ai++) {
-          anchorWeights[anchorTokens[ai]] = Math.max(anchorWeights[anchorTokens[ai]] || 0, Math.max(2, terms[ti].weight));
-        }
-      }
-      out.push({
-        text: text,
-        importance: importance,
-        section: section,
-        kind: kind,
-        minYears: years.min,
-        maxYears: years.max,
-        degree: degree,
-        terms: terms,
-        anchorWeights: anchorWeights,
-        hasOr: /\bor\b|\//i.test(text),
-        weight: importance === 'must' ? 1 : importance === 'nice' ? 0.55 : 0.3
-      });
-    }
-    return out;
-  }
-
-  function extractResumeUnits(resumeText, limit) {    var max = limit || 60;
-    var lines = String(resumeText || '').split(/\r?\n/);
-    var units = [];
-    var seen = Object.create(null);
-    for (var i = 0; i < lines.length && units.length < max; i++) {
-      var raw = lines[i].trim();
-      if (!raw || raw.length < 12) continue;
-      var body = raw.replace(/^[\-\u2022\u25AA\u25CF\u00B7*]+\s*/, '').trim();
-      if (!body || body.length < 12 || isHeading(body)) continue;
-      var sents = splitSentences(body);
-      for (var s = 0; s < sents.length && units.length < max; s++) {
-        var unit = sents[s].replace(/\s+/g, ' ').trim();
-        if (unit.length < 12) continue;
-        var key = normalize(unit).slice(0, 120);
-        if (seen[key]) continue;
-        seen[key] = 1;
-        units.push(unit);
-      }
-    }
-    return units;
-  }
-
-  // Domain rules for requirements whose words differ from the resume's words
-  // but whose meaning is unambiguous (a B.Tech covers a CS degree; JWT plus a
-  // database covers "data security"). Rules only raise coverage; they never
-  // invent evidence the resume does not contain.
-  var DEGREE_UNIT_RE = /\b(degree|bachelor|master|b\.?tech|m\.?tech|b\.?e\.?|bsc|msc|mba|bca|mca|graduat\w*)\b/i;
-  var ADVANCED_DEGREE_RE = /\b(master|m\.?tech|msc|mba|ph\.?d|doctorate)\b/i;
-  var BACHELOR_DEGREE_RE = /\b(bachelor|b\.?tech|b\.?e\b|bsc|bca|undergraduate)\b/i;
-  var CS_FIELD_RE = /\b(computer science|information technology|software engineering|computer engineering|information systems|it|cs)\b/i;
-
-  function unitRuleCoverage(unit, resumeText, sections) {
-    var u = String(unit || '');
-    var r = String(resumeText || '');
-    var edu = (sections && sections.education) ? sectionText(r, sections, 'education') : r;
-
-    if (DEGREE_UNIT_RE.test(u)) {
-      var hasDegree = /(bachelor|master|b\.?tech|m\.?tech|b\.?e\b|bsc|msc|mba|bca|mca|ph\.?d|doctorate|university|college)/i.test(edu);
-      if (!hasDegree) return 0;
-      var needsAdvanced = ADVANCED_DEGREE_RE.test(u) && !BACHELOR_DEGREE_RE.test(u);
-      if (needsAdvanced && !/(master|m\.?tech|msc|mba|ph\.?d|doctorate)/i.test(edu)) return 0.5;
-      var fieldRequired = CS_FIELD_RE.test(u);
-      return (!fieldRequired || CS_FIELD_RE.test(edu)) ? 0.8 : 0.55;
-    }
-
-    if (/\bfront.?end\b/i.test(u) && /\bback.?end\b/i.test(u)) {
-      var fe = /\b(react|angular|vue|javascript|typescript|html|css|front.?end|ui)\b/i.test(r);
-      var be = /\b(python|django|flask|fastapi|node|express|backend|server|api|spring)\b/i.test(r);
-      if (fe && be) return 0.75;
-      if (fe || be) return 0.5;
-    }
-
-    if (/\b(databases?|data)\b/i.test(u) && /\b(security|secure)\b/i.test(u)) {
-      var db = /\b(mysql|postgres\w*|mongodb|sql|database\w*|oracle|redis|sqlite)\b/i.test(r);
-      var sec = /\b(jwt|oauth|authenticat\w*|authori[sz]\w*|access control|security|encrypt\w*|token\w*)\b/i.test(r);
-      if (db && sec) return 0.75;
-      if (db || sec) return 0.5;
-    }
-
-    if (/\bcross.?functional\b/i.test(u)) {
-      if (/\bcross.?functional\b/i.test(r)) return 0.8;
-      if (/\b(collaborat|team|stakeholder|partner)\w*/i.test(r)) return 0.6;
-    }
-
-    if (/\b(troubleshoot|debug|optimi[sz]\w*|performance)\b/i.test(u)
-      && /\b(troubleshoot|debug|optimi[sz]\w*|performance|latency|monitor)\w*/i.test(r)) return 0.7;
-
-    if (/\b(problem.?solv|logical)\w*/i.test(u)
-      && /\b(problem|debug|troubleshoot|optimi[sz]|analy[sz]|root cause|solution)\w*/i.test(r)) return 0.7;
-
-    if (/\bcollaborat\w*/i.test(u) && /\b(collaborat|team|partner|stakeholder)\w*/i.test(r)) return 0.6;
-
-    return 0;
-  }
-
-  function groupCoverageForUnit(unit, groups, jdKeywords, resumeNorm, resumeTokens) {
-    if (!groups || !groups.length) return 0;
-    var un = normalize(unit);
-    if (!/\bor\b|\//.test(un)) return 0;
-    for (var g = 0; g < groups.length; g++) {
-      var present = 0;
-      for (var t = 0; t < groups[g].terms.length; t++) {
-        var kw = null;
-        for (var k = 0; k < jdKeywords.length; k++) if (jdKeywords[k].term === groups[g].terms[t]) { kw = jdKeywords[k]; break; }
-        if (!kw) continue;
-        var variants = [normalize(kw.term)].concat(kw.aliases || []);
-        for (var v = 0; v < variants.length; v++) if (countPhrase(un, variants[v]) > 0) { present++; break; }
-      }
-      if (present < 2) continue;
-      for (var h = 0; h < groups[g].terms.length; h++) {
-        var member = null;
-        for (var q = 0; q < jdKeywords.length; q++) if (jdKeywords[q].term === groups[g].terms[h]) { member = jdKeywords[q]; break; }
-        if (member && keywordHit(member, resumeNorm, resumeTokens)) return 0.8;
-      }
-    }
-    return 0;
-  }
-
-  function effectiveUnitCoverage(unit, baseCov, ctx) {
-    var cov = baseCov || 0;
-    cov = Math.max(cov, unitRuleCoverage(unit, ctx.resumeText, ctx.sections));
-    cov = Math.max(cov, groupCoverageForUnit(unit, ctx.groups, ctx.jdKeywords, ctx.resumeNorm, ctx.resumeTokens));
-    return clamp01(cov);
-  }
-
-  function requirementTokenWeight(tok, req) {
-    if (req && req.anchorWeights && req.anchorWeights[tok]) return req.anchorWeights[tok];
-    return 0.9;
-  }
-
-  function requirementAnchorHits(req, resumeNorm, resumeTokens) {
-    if (!req || !req.terms || !req.terms.length) return 0;
-    var hits = 0;
-    for (var i = 0; i < req.terms.length; i++) {
-      var kw = req.terms[i];
-      if (keywordHit({ term: kw.term, aliases: kw.aliases || [kw.nterm || kw.term] }, resumeNorm, resumeTokens)) hits++;
-    }
-    return hits;
-  }
-
-  function anchorGatedCoverage(req, cov, resumeNorm, resumeTokens) {
-    if (!req || !req.terms || !req.terms.length) return cov;
-    var hits = requirementAnchorHits(req, resumeNorm, resumeTokens);
-    if (hits === 0) return Math.min(cov, 0.35);
-    if (req.hasOr) return cov;
-    if (hits / req.terms.length < 0.5) return Math.min(cov, 0.55);
-    return cov;
-  }
-
-  function requirementCredit(status) {
-    return status === 'matched' ? 1 : status === 'partial' ? 0.5 : 0;
-  }
-
-  // Lexical meaning matching: compare requirement sentences against the
-  // resume's own sentences. Coverage = share of a requirement's content
-  // tokens that appear anywhere in the resume.
-  function buildMeaning(jdText, resumeText, opts) {
-    opts = opts || {};
-    var jdKeywords = opts.jdKeywords || extractJdKeywordsCached(jdText);
-    var groups = jdKeywords.groups || [];
-    var sections = detectSections(resumeText);
-    var resumeNorm = normalize(resumeText);
-    var resumeTokens = stemAll(words(resumeText));
-    var requirements = extractJdRequirements(jdText);
-    var resumeUnits = extractResumeUnits(resumeText);
-    var resumeSet = Object.create(null);
-    var rt = uniqContentTokens(resumeText);
-    for (var i = 0; i < rt.length; i++) resumeSet[rt[i]] = 1;
-    var resumeUnitTokens = resumeUnits.map(uniqContentTokens);
-    var details = [];
-    var acc = 0;
-    var weightSum = 0;
-    for (var u = 0; u < requirements.length; u++) {
-      var req = requirements[u];
-      var toks = uniqContentTokens(req.text);
-      if (!toks.length && !req.degree && !req.minYears && !req.terms.length) continue;
-      var hitW = 0, totalW = 0;
-      for (var t = 0; t < toks.length; t++) {
-        var tw = requirementTokenWeight(toks[t], req);
-        totalW += tw;
-        if (resumeSet[toks[t]]) hitW += tw;
-      }
-      var baseCov = totalW ? hitW / totalW : 0;
-      var cov = effectiveUnitCoverage(req.text, baseCov, {
-        resumeText: resumeText, resumeNorm: resumeNorm, resumeTokens: resumeTokens,
-        sections: sections, groups: groups, jdKeywords: jdKeywords
-      });
-      cov = anchorGatedCoverage(req, cov, resumeNorm, resumeTokens);
-      var status = cov >= 0.6 ? 'matched' : cov >= 0.35 ? 'partial' : 'missing';
-      var reqWeight = req.weight || 1;
-      acc += requirementCredit(status) * reqWeight;
-      weightSum += reqWeight;
-      var evidence = '';
-      if (status !== 'missing') {
-        var best = 0;
-        for (var r = 0; r < resumeUnitTokens.length; r++) {
-          var shared = 0;
-          for (var q = 0; q < toks.length; q++) {
-            if (resumeUnitTokens[r].indexOf(toks[q]) !== -1) shared += requirementTokenWeight(toks[q], req);
-          }
-          if (shared > best) { best = shared; evidence = resumeUnits[r]; }
-        }
-      }
-      details.push({
-        text: req.text,
-        status: status,
-        coverage: cov,
-        evidence: evidence.slice(0, 180),
-        importance: req.importance,
-        kind: req.kind,
-        minYears: req.minYears,
-        degree: req.degree,
-        anchors: req.terms,
-        hasOr: req.hasOr,
-        weight: reqWeight
-      });
-    }
-    var reqCov = weightSum ? acc / weightSum : 0;
-    var similarity = textSimilarity(jdText, resumeText);
-    var simNorm = clamp01((similarity - 0.12) / 0.5);
-    var score = details.length ? 16 * reqCov + 4 * simNorm : 20 * simNorm;
-    var jobTitle = extractJobTitle(jdText);
-    var phraseCtx = {
-      companyNames: companyNameSet(jdText),
-      titleTokens: words(jobTitle).filter(function (w) { return w.length > 3 && !STOP.has(w); }).map(stem)
-    };
-    return {
-      score: score,
-      reqCov: reqCov,
-      units: details,
-      docSim: similarity,
-      simNorm: simNorm,
-      source: 'lexical',
-      keyphrases: keyphraseCandidates(requirementCorpus(jdText), 20)
-        .map(function (c) { return c.phrase; })
-        .filter(function (p) { return isUsefulKeyphrase(p, phraseCtx); })
-        .slice(0, 10)
-    };
-  }
-
-  // Shared keyword ledger used by requirement matching and keyword extraction.
-  function keywordHit(kw, resumeNorm, resumeTokens) {
-    for (var a = 0; a < kw.aliases.length; a++) {
-      if (hasPhrase(resumeTokens, kw.aliases[a])) return true;
-    }
-    if (countPhrase(resumeNorm, kw.term) > 0) return true;
-    var cand = synonymsOf(kw.term);
-    for (var ai = 0; ai < kw.aliases.length; ai++) {
-      var sy = synonymsOf(kw.aliases[ai]);
-      for (var qi = 0; qi < sy.length; qi++) if (cand.indexOf(sy[qi]) === -1) cand.push(sy[qi]);
-    }
-    for (var ci = 0; ci < cand.length; ci++) {
-      if (hasPhrase(resumeTokens, cand[ci])) return true;
-    }
-    return false;
-  }
-
-  function matchKeywords(jdKeywords, resumeNorm, resumeTokens) {
-    var groups = jdKeywords.groups || [];
-    var grouped = Object.create(null);
-    for (var g = 0; g < groups.length; g++) {
-      for (var gt = 0; gt < groups[g].terms.length; gt++) grouped[groups[g].terms[gt]] = groups[g];
-    }
-    var totalW = 0, gotW = 0;
-    var matched = [], missing = [], requiredMissing = [];
-    var processed = 0;
-    var requiredTotal = 0, requiredMatched = 0, niceTotal = 0, niceMatched = 0;
-    for (var i = 0; i < jdKeywords.length; i++) {
-      var kw = jdKeywords[i];
-      if (grouped[kw.term]) continue;
-      processed++;
-      totalW += kw.weight;
-      var isRequired = kw.req === 'required';
-      if (isRequired) requiredTotal++; else niceTotal++;
-      if (keywordHit(kw, resumeNorm, resumeTokens)) {
-        gotW += kw.weight;
-        matched.push(kw);
-        if (isRequired) requiredMatched++; else niceMatched++;
-      } else {
-        missing.push(kw);
-        if (isRequired) requiredMissing.push(kw);
-      }
-    }
-    for (var gi = 0; gi < groups.length; gi++) {
-      processed++;
-      var group = groups[gi];
-      var hits = [];
-      var anyRequired = false;
-      for (var m = 0; m < group.terms.length; m++) {
-        var member = null;
-        for (var j = 0; j < jdKeywords.length; j++) {
-          if (jdKeywords[j].term === group.terms[m]) { member = jdKeywords[j]; break; }
-        }
-        if (!member) continue;
-        if (member.req === 'required') anyRequired = true;
-        if (keywordHit(member, resumeNorm, resumeTokens)) hits.push(member);
-      }
-      totalW += group.weight;
-      if (anyRequired) requiredTotal++; else niceTotal++;
-      if (hits.length) {
-        gotW += group.weight;
-        if (anyRequired) requiredMatched++; else niceMatched++;
-        for (var hh = 0; hh < hits.length; hh++) matched.push(hits[hh]);
-      } else {
-        var gkw = {
-          term: group.terms.join(' / '),
-          aliases: [],
-          cat: 'group',
-          req: anyRequired ? 'required' : 'nice',
-          weight: group.weight,
-          kind: 'group',
-          group: group.terms
-        };
-        missing.push(gkw);
-        if (gkw.req === 'required') requiredMissing.push(gkw);
-      }
-    }
-    return {
-      totalW: totalW,
-      gotW: gotW,
-      coverage: totalW > 0 ? gotW / totalW : 0,
-      matched: matched,
-      missing: missing,
-      requiredMissing: requiredMissing,
-      requiredTotal: requiredTotal,
-      requiredMatched: requiredMatched,
-      niceTotal: niceTotal,
-      niceMatched: niceMatched,
-      totalTerms: processed
-    };
-  }
-
-  var JD_KEYWORD_CACHE = [];
-  function extractJdKeywordsCached(jdText) {
-    var key = String(jdText || '');
-    for (var i = 0; i < JD_KEYWORD_CACHE.length; i++) {
-      if (JD_KEYWORD_CACHE[i].text === key) return JD_KEYWORD_CACHE[i].keywords;
-    }
-    var keywords = extractJdKeywords(key);
-    JD_KEYWORD_CACHE.unshift({ text: key, keywords: keywords });
-    if (JD_KEYWORD_CACHE.length > 6) JD_KEYWORD_CACHE.pop();
-    return keywords;
-  }
-
-  /* ------------------------------------------------------------------
-     5. Resume checks
-     ------------------------------------------------------------------ */
-
-  function detectSections(resumeText) {
-    var lines = String(resumeText || '').split(/\r?\n/);
-    var hits = {};
-    for (var i = 0; i < lines.length; i++) {
-      var raw = lines[i].trim();
-      if (!raw || raw.length > 60) continue;
-      var clean = raw.replace(/^[\-\u2022\u25AA\u25CF\u00B7*•]+\s*/, '').replace(/:.*$/, '');
-      for (var s = 0; s < SECTION_DEFS.length; s++) {
-        if (!hits[SECTION_DEFS[s].key] && SECTION_DEFS[s].re.test(clean)) hits[SECTION_DEFS[s].key] = { line: i, heading: clean };
-      }
-    }
-    return hits;
-  }
-
-  function sectionText(resumeText, sections, key) {
-    var lines = String(resumeText || '').split(/\r?\n/);
-    var order = SECTION_DEFS.map(function (s) { return s.key; });
-    var start = sections[key] ? sections[key].line : -1;
-    if (start < 0) return '';
-    var end = lines.length;
-    for (var i = start + 1; i < lines.length; i++) {
-      var raw = lines[i].trim();
-      if (!raw || raw.length > 60) continue;
-      var clean = raw.replace(/^[\-\u2022\u25AA\u25CF\u00B7*•]+\s*/, '').replace(/:.*$/, '');
-      var matched = false;
-      for (var s = 0; s < SECTION_DEFS.length; s++) {
-        if (order[s] !== key && SECTION_DEFS[s].re.test(clean)) { matched = true; break; }
-      }
-      if (matched) { end = i; break; }
-    }
-    return lines.slice(start + 1, end).join('\n');
-  }
-
-  /* Pull a plausible job title from the first non-boilerplate line of a JD. */
-  function extractJobTitle(jdText) {
-    var lines = String(jdText || '').split(/\r?\n/);
-    var ROLE = /\b(engineer|developer|manager|analyst|executive|specialist|consultant|accountant|designer|officer|lead|director|architect|administrator|recruiter|scientist|programmer|intern|associate|technician|supervisor|coordinator|strategist|marketer|writer|editor|auditor|controller|tester|qa|clerk|operator|representative)\b/i;
-    var BOILER = /^(about|the company|company|job summary|summary|job description|description|essential responsibilities|responsibilities|key responsibilities|minimum qualifications|preferred qualifications|additional responsibilities|qualifications|requirements|subsidiary|travel percent|our benefits|benefits|who we are|belonging|commitment|equal employment|eeo|compensation|salary|location|department|reports to)\b/i;
-    for (var i = 0; i < lines.length; i++) {
-      var raw = lines[i].trim().replace(/^[#*\-\s]+/, '').replace(/[|,]+$/, '').trim();
-      var labeled = /^(?:job\s*title|role|position)\s*[:\u2013\u2014-]\s*(.+)$/i.exec(raw);
-      if (labeled) raw = labeled[1].trim();
-      if (!raw || raw.length > 80 || raw.length < 3) continue;
-      if (BOILER.test(raw) || NOISE_HEADINGS.test(raw)) continue;
-      if (/\b(we are|we're|you will|you'll|our team|looking for|responsibilities|requirements|years|experience)\b/i.test(raw)) continue;
-      if (/@|https?:|www\./i.test(raw)) continue;
-      if (raw.split(/\s+/).length > 10) continue;
-      var clean = raw.replace(/\s*[-–—|·]\s*(remote|hybrid|[A-Z][a-z]+,\s*[A-Z]{2}).*$/i, '').trim();
-      // Reject sentences (responsibility bullets), keep only title-like lines.
-      if (/[.!;:]$/.test(clean)) continue;
-      if (/^(collaborat|implement|follow|understand|review|build|develop|maintain|work|support|ensure|assist|coordinate|participat|may|will|we|you|our|the|this|that|these)\b/i.test(clean)) continue;
-      // Only accept a line that actually names a role — never guess from prose.
-      if (ROLE.test(clean)) return clean;
-    }
-    return '';
-  }
-
-  // Robust date helpers — parse month/year tokens and union overlapping
-  // employment intervals so concurrent roles are not double-counted.
-  var MONTH_INDEX = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
-
-  function parseMonthYear(s) {
-    if (!s) return null;
-    s = String(s).trim();
-    if (/present|current|now|today/i.test(s)) {
-      var d = new Date();
-      return d.getFullYear() + d.getMonth() / 12;
-    }
-    var ym = /((?:19|20)\d{2})/.exec(s);
-    if (!ym) return null;
-    var year = parseInt(ym[1], 10);
-    var mon = 0;
-    var mm = /([A-Za-z]{3,9})/.exec(s);
-    if (mm) {
-      var key = mm[1].slice(0, 4).toLowerCase();
-      if (key === 'sept') key = 'sep';
-      if (MONTH_INDEX[key] != null) mon = MONTH_INDEX[key];
-    }
-    return year + mon / 12;
-  }
-
-  function unionYears(intervals) {
-    if (!intervals.length) return 0;
-    intervals.sort(function (a, b) { return a[0] - b[0]; });
-    var total = 0, curS = intervals[0][0], curE = intervals[0][1];
-    for (var i = 1; i < intervals.length; i++) {
-      if (intervals[i][0] <= curE + 0.01) { if (intervals[i][1] > curE) curE = intervals[i][1]; }
-      else { total += (curE - curS); curS = intervals[i][0]; curE = intervals[i][1]; }
-    }
-    total += (curE - curS);
-    return total;
-  }
-
-  /* Compare experience signals between the JD and resume. */
-  function extractExperience(jdText, resumeText, sections) {
-    var jd = String(jdText || '');
-    var resume = String(resumeText || '');
-    var expText = sectionText(resume, sections, 'experience') || resume;
-
-    // Required years: "3+ years", "3-5 years", "minimum 2 years", "3.5 yrs".
-    // Prefer a match tied to "experience"; a bare "N+ years" is accepted too.
-    // Number words like "more than 25 years" (company age) are rejected.
-    var requiredMin = 0, requiredMax = 0;
-    var reqPatterns = [
-      /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:-|–|to)?\s*(\d{1,2}(?:\.\d)?)?\s*(?:years?|yrs?)\s*(?:of\s*)?(?:relevant\s*|professional\s*|total\s*|work\s*)?(?:experience|exp)\b/i,
-      /(?:minimum|at least|min\.?)\s*(?:of\s*)?(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)/i,
-      /(\d{1,2}(?:\.\d)?)\s*\+\s*(?:years?|yrs?)/i
-    ];
-    for (var yp = 0; yp < reqPatterns.length; yp++) {
-      var ym2 = reqPatterns[yp].exec(jd);
-      if (!ym2) continue;
-      var before = jd.slice(Math.max(0, ym2.index - 18), ym2.index).toLowerCase();
-      if (/more than|over |nearly|almost|less than|up to/.test(before) && parseFloat(ym2[1]) > 10) continue;
-      var rv1 = parseFloat(ym2[1]);
-      if (!(rv1 >= 0) || rv1 > 40) continue;
-      var rv2 = (ym2[2] != null) ? parseFloat(ym2[2]) : rv1;
-      if (!(rv2 >= rv1) || rv2 > 40) rv2 = rv1;
-      requiredMin = rv1; requiredMax = rv2;
-      break;
-    }
-
-    // Resume years: explicit statement, plus the union of dated roles.
-    var explicitM = /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)(?:\s*(?:of\s*)?(?:professional\s*|relevant\s*|total\s*)?(?:work\s*)?experience)?/i.exec(resume);
-    var explicitYears = explicitM ? parseFloat(explicitM[1]) : null;
-
-    var intervals = [];
-    var re = /\b((?:[A-Za-z]{3,9}[.,]?\s+)?(?:19|20)\d{2})\s*(?:-|–|—|to|until|through)\s*((?:[A-Za-z]{3,9}[.,]?\s+)?(?:19|20)\d{2}|present|current|now|today)\b/gi;
-    var m;
-    while ((m = re.exec(resume)) !== null) {
-      var s2 = parseMonthYear(m[1]);
-      var e2 = parseMonthYear(m[2]);
-      if (s2 != null && e2 != null && e2 >= s2 && (e2 - s2) <= 45) intervals.push([s2, e2]);
-    }
-    var unionY = unionYears(intervals);
-    var foundYears = Math.round(Math.max(explicitYears || 0, unionY) * 10) / 10;
-
-    // Seniority (accept Sr./Jr. and executive abbreviations).
-    var SENIOR_RE = /\b(senior|sr\.?|snr|lead|manager|mgr|director|head|principal|architect|staff|vp|vice president|chief|ceo|cfo|cto|coo)\b/i;
-    var JUNIOR_RE = /\b(junior|jr\.?|jnr|fresher|graduate|entry.?level|intern|trainee|assistant|asst|associate)\b/i;
-    var jdLevel = SENIOR_RE.test(jd) ? 'senior' : JUNIOR_RE.test(jd) ? 'junior' : 'mid';
-    // A role asking for <=2 years is entry/junior even if words like "lead"
-    // (e.g. "project lead") appear in the body. Explicit "senior" wins.
-    if (!/\bsenior\b|\bsr\.?\b/i.test(jd) && requiredMin > 0 && requiredMin <= 2 && jdLevel === 'senior') jdLevel = 'junior';
-    var resumeLevel = SENIOR_RE.test(expText) ? 'senior' : JUNIOR_RE.test(expText) ? 'junior' : 'mid';
-
-    // Domain.
-    function detectDomain(t) {
-      var hits = [];
-      for (var d = 0; d < DEPT_SIGNALS.length; d++) {
-        if (DEPT_SIGNALS[d].re.test(t)) hits.push(DEPT_SIGNALS[d]);
-      }
-      return hits;
-    }
-    var jdDomains = detectDomain(jd);
-    var resumeDomains = detectDomain(expText + ' ' + (sections.skills ? sectionText(resume, sections, 'skills') : ''));
-    var domainMatch = jdDomains.some(function (a) { return resumeDomains.some(function (b) { return a.key === b.key; }); });
-
-    var title = extractJobTitle(jd);
-    var summaryText = sections.summary ? sectionText(resume, sections, 'summary') : '';
-    var titleCorpus = expText + '\n' + summaryText;
-    var titleTokens = words(title).filter(function (w) { return w.length > 3 && !STOP.has(w); }).map(stem);
-    var titleStem = stemAll(words(titleCorpus));
-    var titleHits = 0;
-    for (var t = 0; t < titleTokens.length; t++) {
-      for (var e = 0; e < titleStem.length; e++) {
-        if (tokenEq(titleStem[e], titleTokens[t])) { titleHits++; break; }
-      }
-    }
-    var titleExact = !!title && countPhrase(normalize(titleCorpus), title) > 0;
-    var titleRatio = titleTokens.length ? titleHits / titleTokens.length : 0;
-    var TITLE_GENERIC = new Set(('developer engineer manager analyst senior junior lead principal staff specialist consultant architect administrator executive officer associate intern trainee director head').split(' '));
-    var significant = titleTokens.filter(function (t) { return !TITLE_GENERIC.has(t) && !FILLER.has(t); });
-    var sigHits = 0;
-    for (var st = 0; st < significant.length; st++) {
-      for (var se = 0; se < titleStem.length; se++) {
-        if (tokenEq(titleStem[se], significant[st])) { sigHits++; break; }
-      }
-    }
-    var titleMatch = titleExact || (significant.length ? sigHits === significant.length : titleRatio >= 0.5);
-    var LEVEL_RANK = { junior: 0, mid: 1, senior: 2 };
-    var levelOk = LEVEL_RANK[resumeLevel] >= LEVEL_RANK[jdLevel]
-      || (jdLevel === 'senior' && resumeLevel === 'mid' && foundYears >= requiredMax)
-      || (jdLevel !== 'senior' && requiredMin > 0 && foundYears >= requiredMin);
-
-    return {
-      requiredMin: requiredMin,
-      requiredMax: requiredMax,
-      foundYears: foundYears,
-      yearsOk: requiredMin === 0 || foundYears >= requiredMin,
-      jdLevel: jdLevel,
-      resumeLevel: resumeLevel,
-      levelOk: levelOk,
-      jdDomains: jdDomains.map(function (d) { return d.label; }),
-      resumeDomains: resumeDomains.map(function (d) { return d.label; }),
-      domainMatch: domainMatch || jdDomains.length === 0,
-      title: title,
-      titleMatch: titleMatch || !title,
-      titleExact: titleExact,
-      titleRatio: titleRatio,
-      titleHits: titleHits,
-      titleTokens: titleTokens.length
-    };
-  }
-
-  function analyze(jdText, resumeText, meta) {
-    meta = meta || {};
-    var jdShield = shieldText(jdText);
-    jdText = jdShield.text;
-    var shield = shieldText(resumeText);
-    resumeText = shield.text;
-    var copiedLines = jdCopiedLines(resumeText, jdText);
-    var resumeNorm = normalize(resumeText);
-    var resumeTokens = stemAll(words(resumeText));
-    var jdKeywords = extractJdKeywordsCached(jdText);
-
-    /* ---- keyword & skills match (30) ---- */
-    var km = matchKeywords(jdKeywords, resumeNorm, resumeTokens);
-    var totalW = km.totalW, gotW = km.gotW;
-    var matched = km.matched, missing = km.missing, requiredMissing = km.requiredMissing;
-    var coreMissing = requiredMissing.filter(function (k) { return k.kind !== 'general' && k.kind !== 'phrase'; });
-    var keywordCoverage = km.coverage;
-    var keywordScore = keywordCoverage * 30;
-
-    /* ---- meaning / requirement match (20) ---- */
-    var meaning = buildMeaning(jdText, resumeText, { jdKeywords: jdKeywords });
-
-    /* ---- experience match (25) ---- */
-    var sections = detectSections(resumeText);
-    var expText = sectionText(resumeText, sections, 'experience') || resumeText;
-    var experience = extractExperience(jdText, resumeText, sections);
-
-    // Years score (12 points): proportional to required min
-    var hasResume = wordCountOf(resumeText) > 30;
-    var yearsScore = 0;
-    if (!hasResume) {
-      yearsScore = 0;
-    } else if (experience.requiredMin > 0) {
-      yearsScore = Math.round(Math.min(12, (experience.foundYears / experience.requiredMin) * 12));
-    } else {
-      yearsScore = experience.foundYears >= 3 ? 12 : (experience.foundYears > 0 ? 6 : 2);
-    }
-
-    // Seniority (4 pts), Department (5 pts), Title alignment (4 pts)
-    var seniorityScore = hasResume && experience.levelOk ? 4 : 0;
-    var deptScore = hasResume && experience.domainMatch ? 5 : 0;
-    var titleScore = hasResume && experience.titleMatch ? 4 : 0;
-    var experienceScore = yearsScore + seniorityScore + deptScore + titleScore;
-
-    /* ---- structure & content (15) ---- */
-    var structure = [];
-    var structScore = 0;
-
-    function addCheck(label, ok, why, pts, level) {
-      structure.push({ label: label, ok: ok, why: why, pts: pts, level: level || (ok ? 'yes' : 'no') });
-      if (ok) structScore += pts;
-    }
-
-    var email = (String(resumeText).match(/[\w.+-]+@[\w-]+\.[\w.]{2,}/) || [null])[0];
-    var phone = (String(resumeText).match(/(\+\d{1,3}[\s-]?)?(\(?\d{2,5}\)?[\s-]?)\d{3}[\s-]?\d{3,4}/) || [null])[0];
-    var linkedin = /linkedin\.com\/in\/[A-Za-z0-9\-_%]+/i.test(resumeText);
-    var location = /\b[A-Z][a-z]{2,},\s?[A-Z][a-z]{2,}\b/.test(resumeText) || /\b(remote|hybrid)\b/i.test(resumeText);
-
-    addCheck('Email address', !!email, email ? email : 'No email found — parsers use this as the record key.', 4);
-    addCheck('Phone number', !!phone, phone ? String(phone).trim() : 'No parsable phone number found.', 3);
-    addCheck('LinkedIn profile', linkedin, linkedin ? 'Found' : 'Optional — recruiters look for it.', 2);
-    addCheck('Location (City, State)', location, location ? 'Found' : 'Add "City, State" near your name — location filters drop resumes without it.', 2);
-    addCheck('Work Experience section', !!sections.experience,
-      sections.experience ? 'Detected "' + sections.experience.heading + '"' : 'No "Work Experience" heading found.',
-      2);
-    addCheck('Education section', !!sections.education,
-      sections.education ? 'Detected "' + sections.education.heading + '"' : 'No "Education" heading found.',
-      1);
-    addCheck('Skills section', !!sections.skills,
-      sections.skills ? 'Detected "' + sections.skills.heading + '"' : 'No "Skills" heading found.',
-      1);
-
-    var metrics = countMatches(expText, /(\d+\s?%|\$\s?\d|₹\s?\d|€\s?\d|\b\d+([.,]\d+)?\s?(x|k|m|bn|million|billion|lakh|crore|cr)\b|\b\d{1,3}(,\d{3})+\b|\b\d{2,}(\+)?\b)/gi);
-    addCheck('Quantified achievements', metrics >= 3,
-      metrics >= 3 ? metrics + ' measurable results found' : (metrics ? 'Only ' + metrics + ' measurable result(s) — aim for 3+' : 'No numbers, %, or money amounts in experience.'),
-      2, metrics >= 3 ? 'yes' : (metrics ? 'warn' : 'no'));
-
-    var dateRanges = countMatches(resumeText, /\b(19|20)\d{2}\s*(-|–|to)\s*((19|20)\d{2}|present|current|now)\b/gi);
-    addCheck('Dated employment history', dateRanges >= 2,
-      dateRanges >= 2 ? dateRanges + ' date ranges found' : 'Fewer than 2 "2021 - 2024" style date ranges.', 2,
-      dateRanges >= 2 ? 'yes' : 'warn');
-
-    var verbs = 0;
-    var seenVerbs = Object.create(null);
-    var rt = words(resumeText);
-    for (var v = 0; v < rt.length; v++) {
-      if (ACTION_VERBS.has(rt[v]) && !seenVerbs[rt[v]]) { seenVerbs[rt[v]] = 1; verbs++; }
-    }
-    addCheck('Strong action verbs', verbs >= 8,
-      verbs >= 8 ? verbs + ' distinct action verbs' : 'Only ' + verbs + ' action verbs — start bullets with built, led, reduced, delivered…',
-      2, verbs >= 8 ? 'yes' : 'warn');
-
-    structScore = Math.min(15, structScore);
-
-    /* ---- format / parser safety (15) ---- */
-
-    /* ---- format / parser safety (15) ---- */
-    var format = [];
-    var fmt = 15;
-
-    function flag(level, title, detail, cost) {
-      format.push({ level: level, title: title, detail: detail });
-      fmt -= cost;
-    }
-
-    var wordCount = words(resumeText).length;
-    var pageCount = meta.pages || null;
-
-    for (var sf = 0; sf < shield.flags.length; sf++) {
-      var sfFlag = shield.flags[sf];
-      flag(sfFlag.level, sfFlag.title, sfFlag.detail, sfFlag.cost || 1);
-    }
-    if (copiedLines > 0) {
-      flag('low', 'Job-description wording copied',
-        copiedLines + ' resume line(s) closely match the posting. ATS keyword matching is simulated, but copied phrasing adds no proof to a human review.',
-        1);
-    }
-
-    if (meta.scanned) {
-      flag('high', 'Scanned / image-only PDF', 'Almost no selectable text was found. An ATS reads zero keywords from this file. Export a text-based PDF from Word/Google Docs instead of scanning.', 8);
-    }
-    if (meta.columns) {
-      flag('high', 'Multi-column layout detected', 'Text runs in side-by-side columns. Parsers read left-to-right and will interleave your columns into garbled sentences. Use one column.', 3);
-    }
-    if (meta.tables && meta.tables > 0) {
-      flag('high', 'Table detected', 'The document contains ' + meta.tables + ' table(s). Most ATS engines drop or scramble table content. Convert to plain paragraphs and hyphen bullets.', 3);
-    }
-    if (meta.images && meta.images > 2) {
-      flag('med', meta.images + ' embedded images', 'Images carry no text for the parser. Keep at most a small logo/photo, or remove it entirely.', 1);
-    }
-    if (pageCount && pageCount > 2) {
-      flag('med', pageCount + ' pages long', 'Recruiters and parsers prefer 1–2 pages. Trim older roles to responsibilities that match this job.', 2);
-    }
-    if (!pageCount && wordCount > 1100) {
-      flag('med', wordCount + ' words', 'That is roughly 3+ pages. Trim to 350–900 words (1–2 pages).', 2);
-    }
-    if (wordCount && wordCount < 150) {
-      flag('med', 'Very little text (' + wordCount + ' words)', 'A resume this thin rarely covers the job description. Aim for 350–900 words.', 2);
-    }
-    var oddBullets = countMatches(resumeText, /[\u25AA\u25CF\u25BA\u25C6\u2756\u27A2\u27B6\u27A4\u2739\u273F\u2740\u2741\u2742\u25E6\u25D8\u25D9]/g);
-    if (oddBullets > 3) {
-      flag('low', 'Unusual bullet characters', oddBullets + ' decorative bullets found. Use plain "-" or "•" bullets; exotic glyphs can turn into "?" or break the line.', 1);
-    }
-    var capsLines = String(resumeText).split(/\r?\n/).filter(function (l) {
-      var t = l.trim();
-      return t.length > 45 && t === t.toUpperCase() && /[A-Z]/.test(t);
-    }).length;
-    if (capsLines >= 3) {
-      flag('low', 'Long all-caps blocks', capsLines + ' lines are entirely upper-case. Screeners read that as shouting and some parsers mis-detect it as a heading.', 1);
-    }
-    var pipeChars = countMatches(resumeText, /[|│¦]/g);
-    if (pipeChars > 6) {
-      flag('low', 'Pipe/box-drawing characters', pipeChars + ' found — a sign of columns or a table. They often break line reconstruction.', 1);
-    }
-    if (meta.kind === 'docx' && meta.notes && meta.notes.length) {
-      flag('low', 'DOCX had unsupported elements', meta.notes.join(' '), 1);
-    }
-
-    // Keyword stuffing: ignore the skills block, where a dense term list is normal.
-    var skillsText = sectionText(resumeText, sections, 'skills');
-    var densityText = skillsText ? String(resumeText).replace(skillsText, ' ') : String(resumeText);
-    var densityNorm = normalize(densityText);
-    var density = wordCount ? (matched.reduce(function (acc, k) { return acc + countPhrase(densityNorm, k.term); }, 0) / wordCount) : 0;
-    if (density > 0.12) {
-      flag('low', 'Possible keyword stuffing', 'Keyword density is ' + Math.round(density * 100) + '% outside the skills list. Modern parsers rank natural sentences higher than keyword walls.', 1);
-    }
-    if (skillsText) {
-      var skillsNorm = normalize(skillsText);
-      var distinctSkills = 0;
-      for (var sk = 0; sk < SKILL_REGISTRY.length; sk++) {
-        if (countPhrase(skillsNorm, SKILL_REGISTRY[sk].nterm) > 0) distinctSkills++;
-      }
-      if (distinctSkills >= 35) {
-        flag('low', 'Skills list is very long', distinctSkills + ' distinct skills found in the skills section. Keep 12–20 relevant terms and prove the important ones in experience bullets.', 1);
-      }
-    }
-    fmt = Math.max(0, Math.min(15, fmt));
-    var formatScore = Math.round(fmt / 15 * 10);
-    if (!format.length) {
-      format.push({ level: 'good', title: 'Clean, parser-friendly structure', detail: 'No layout red flags detected: readable text, single flow, standard headings.' });
-    }
-
-    /* ---- totals ---- */
-    var meaningScore = Math.round(meaning.score);
-    var total = Math.round(keywordScore + meaningScore + experienceScore + structScore + formatScore);
-    total = Math.max(0, Math.min(100, total));
-    var grade = total >= 90 ? 'A' : total >= 80 ? 'B+' : total >= 70 ? 'B' : total >= 60 ? 'C' : total >= 45 ? 'D' : 'F';
-    var verdictTone = total >= 80 ? 'ok' : total >= 60 ? 'warn' : 'bad';
-    var verdict = total >= 80
-      ? 'Strong match — this resume should clear screening for this role.'
-      : total >= 60
-        ? 'Decent match. Fix the missing keywords and experience gaps below and you are in the shortlist range.'
-        : 'Weak match. Fix the high-priority gaps below first, then re-run.';
-
-    /* ---- suggestions (built after the report object; see buildSuggestions) ---- */
-
-    // Parse confidence — how far the file itself can be trusted.
-    var parseConfidence = 'high';
-    var confidenceNote = '';
-    if (meta.scanned) {
-      parseConfidence = 'low';
-      confidenceNote = 'Image-only PDF — an ATS may read little or no text, so this score is not trustworthy yet.';
-    } else if (meta.columns) {
-      parseConfidence = 'medium';
-      confidenceNote = 'Two-column layout detected — parsers can interleave the columns.';
-    } else if (meta.tables && meta.tables > 0) {
-      parseConfidence = 'medium';
-      confidenceNote = 'Tables detected — some content may be skipped by the parser.';
-    } else if (hasResume && wordCount < 120) {
-      parseConfidence = 'medium';
-      confidenceNote = 'Short resume text — treat the score as approximate.';
-    }
-
-    // Fix simulator: if every missing term were added, keyword match hits 30/30.
-    var projectedGain = (totalW > 0 && missing.length > 0) ? Math.max(0, 30 - Math.round(keywordScore)) : 0;
-    var projectedTotal = Math.max(0, Math.min(100, total + projectedGain));
-
-    var genericName = false;
-
-    var rep = {
-      total: total,
-      grade: grade,
-      verdict: verdict,
-      verdictTone: verdictTone,
-      confidence: { level: parseConfidence, note: confidenceNote },
-      _meta: meta || {},
-      subs: [
-        { key: 'keywords', label: 'Keyword & skills match', value: Math.round(keywordScore), max: 30,
-          why: km.totalTerms ? (matched.length + ' of ' + km.totalTerms + ' JD terms matched (' + Math.round(keywordCoverage * 100) + '% coverage)') : 'No keywords found in the job description' },
-        { key: 'meaning', label: 'Requirement match', value: meaningScore, max: 20,
-          why: meaning.units.length
-            ? (Math.round(meaning.reqCov * 100) + '% of ' + meaning.units.length + ' requirement sentences covered · wording similarity ' + Math.round(meaning.simNorm * 100) + '%')
-            : ('Wording similarity ' + Math.round(meaning.simNorm * 100) + '% (no requirement sentences found)') },
-        { key: 'experience', label: 'Experience match', value: Math.round(experienceScore), max: 25,
-          why: 'Years ' + Math.round(yearsScore / 12 * 100) + '% · seniority ' + (seniorityScore ? 'ok' : 'gap') + ' · domain ' + (deptScore ? 'ok' : 'gap') + ' · title ' + (titleScore ? 'ok' : 'gap') },
-        { key: 'structure', label: 'Sections & contact', value: Math.round(structScore), max: 15,
-          why: structure.filter(function (c) { return c.ok; }).length + ' of ' + structure.length + ' checks passed' },
-        { key: 'format', label: 'Format safety', value: formatScore, max: 10,
-          why: fmt >= 15 ? 'No parser warnings' : (15 - fmt) + ' formatting warning(s)' }
-      ],
-      keywords: {
-        matched: matched,
-        missing: missing,
-        requiredMissing: requiredMissing,
-        coreMissing: coreMissing,
-        groups: jdKeywords.groups || [],
-        requiredTotal: km.requiredTotal,
-        requiredMatched: km.requiredMatched,
-        niceTotal: km.niceTotal,
-        niceMatched: km.niceMatched,
-        coverage: keywordCoverage,
-        similarity: meaning.docSim,
-        projectedTotal: projectedTotal,
-        projectedGain: projectedGain,
-        totalTerms: km.totalTerms
-      },
-      meaning: meaning,
-      experience: experience,
-      structure: structure,
-      format: format,
-      shield: {
-        invisible: shield.invisible,
-        removedLines: shield.removed,
-        copiedLines: copiedLines,
-        labels: Object.keys(shield.labels)
-      },
-      suggestions: [],
-      stats: {
-        words: wordCount,
-        pages: pageCount,
-        chars: (String(resumeText).match(/\S/g) || []).length,
-        metrics: metrics,
-        dateRanges: dateRanges,
-        verbs: verbs,
-        email: email,
-        phone: phone,
-        linkedin: linkedin,
-        jdWords: words(jdText).length,
-        similarity: Math.round(meaning.docSim * 100),
-        kind: meta.kind || 'text'
-      },
-      text: resumeText
-    };
-    rep.suggestions = buildSuggestions(rep, meta);
-    return finalizeRep(rep);
-  }
-
-  function buildSuggestions(rep, meta) {
-    meta = meta || {};
-    var suggestions = [];
-    var requiredMissing = rep.keywords.requiredMissing;
-    var coreMissing = rep.keywords.coreMissing || [];
-    var priorityMissing = coreMissing.slice().sort(function (a, b) { return b.weight - a.weight; });
-    var coverage = rep.keywords.coverage;
-    var stats = rep.stats;
-    var sections = detectSections(rep.text);
-    if (priorityMissing.length) {
-      suggestions.push({
-        level: 'high',
-        title: 'Add ' + priorityMissing.length + ' missing core skill' + (priorityMissing.length > 1 ? 's' : ''),
-        detail: priorityMissing.slice(0, 14).map(function (k) { return k.term; }).join(', ') + (priorityMissing.length > 14 ? '…' : '') + '. Put each in your Skills line and, ideally, inside a bullet that says what you did with it.'
-      });
-    } else if (requiredMissing.length) {
-      suggestions.push({
-        level: 'low',
-        title: 'Strengthen soft-skill evidence',
-        detail: 'The only unmatched required terms are general skills (' + requiredMissing.map(function (k) { return k.term; }).join(', ') + '). Add one concrete bullet showing them in action rather than listing them alone.'
-      });
-    }
-    if (coverage < 0.6 && rep.keywords.totalTerms > 0) {
-      suggestions.push({ level: 'high', title: 'Keyword coverage is ' + Math.round(coverage * 100) + '%', detail: 'Mirror the job posting\'s own wording for the skills you genuinely have — parsers match terms, not synonyms.' });
-    }
-    if (stats.metrics < 3) {
-      suggestions.push({ level: 'med', title: 'Add measurable outcomes', detail: 'Rewrite 3 bullets as "Did X using Y, which cut Z by 22%". Numbers survive both ATS scoring and human skim-reading.' });
-    }
-    if (!sections.experience) {
-      suggestions.push({ level: 'high', title: 'Add a "Work Experience" heading', detail: 'Parsers segment the resume by standard headings. "Where I\'ve Been" reads as one long unknown block.' });
-    }
-    if (!sections.skills) {
-      suggestions.push({ level: 'med', title: 'Add a "Skills" section', detail: 'A short skills block is the highest-signal area for keyword matching — 12–20 terms from the posting.' });
-    }
-    if (!stats.email || !stats.phone) {
-      suggestions.push({ level: 'high', title: 'Fix contact details', detail: 'Email and phone must be plain text at the top of page 1 — never in a header/footer, text box, or image.' });
-    }
-    if (meta.columns || (meta.tables && meta.tables > 0)) {
-      suggestions.push({ level: 'high', title: 'Rebuild the layout in a single column', detail: 'Tables, columns, and sidebars are the single biggest cause of garbled ATS parses. Check the "What the ATS sees" tab to confirm the text survives.' });
-    }
-    if (meta.scanned) {
-      suggestions.push({ level: 'high', title: 'Export a real text PDF', detail: 'In Word: File → Save As → PDF (not "Print to PDF" from a scan). Then re-run this check.' });
-    }
-    if (!(rep.experience && rep.experience.titleMatch) && contentGaps(rep.keywords.matched, { length: rep.keywords.totalTerms })) {
-      suggestions.push({ level: 'med', title: 'Use the job\'s exact job title', detail: 'Recruiters search by title. If the posting says "Accounts Executive", do not label yourself "Finance Ninja".' });
-    }
-    if (!suggestions.length) {
-      suggestions.push({ level: 'good', title: 'Nothing blocking', detail: 'Formatting, sections, and keyword coverage all look healthy for this posting. Tailor two bullets per application to stay sharp.' });
-    }
-    var SUGGESTION_RANK = { high: 0, med: 1, low: 2, good: 3 };
-    suggestions.sort(function (a, b) { return (SUGGESTION_RANK[a.level] || 0) - (SUGGESTION_RANK[b.level] || 0); });
-    return suggestions;
-  }
-
-  function setSub(rep, key, value, why) {
-    for (var i = 0; i < rep.subs.length; i++) {
-      if (rep.subs[i].key === key) {
-        rep.subs[i].value = Math.round(value);
-        if (why) rep.subs[i].why = why;
-        return;
-      }
-    }
-  }
-
-  function computeShortlist(rep) {
-    rep = rep || {};
-    var kw = rep.keywords || {};
-    var exp = rep.experience || {};
-    var meaning = rep.meaning || {};
-    var confidence = (rep.confidence && rep.confidence.level) || 'high';
-    var missing = (kw.requiredMissing || []).filter(function (k) { return k.kind !== 'general'; });
-    var requiredTotal = Number(kw.requiredTotal) || 0;
-    var requiredMatched = Number(kw.requiredMatched) || 0;
-    var niceTotal = Number(kw.niceTotal) || 0;
-    var niceMatched = Number(kw.niceMatched) || 0;
-    var coverage = Number(meaning.reqCov) || 0;
-    var reasons = [];
-    var gates = [];
-
-    function reason(tone, text) { reasons.push({ tone: tone, text: text }); }
-    function gate(key, label, status, detail) { gates.push({ key: key, label: label, status: status, detail: detail }); }
-
-    var parseStatus = confidence === 'low' ? 'fail' : confidence === 'medium' ? 'warn' : 'pass';
-    gate('parse', 'Parse quality', parseStatus,
-      confidence === 'low' ? (rep.confidence.note || 'The file could not be read reliably.')
-        : confidence === 'medium' ? (rep.confidence.note || 'Some layout ambiguity was detected.')
-          : 'Resume text parsed cleanly.');
-    if (parseStatus === 'fail') reason('bad', 'The file parsed with low confidence — verify the extracted text before trusting this result.');
-    else if (parseStatus === 'warn') reason('warn', rep.confidence.note || 'The resume layout may affect parsing; check the extracted text.');
-
-    var mustStatus = !requiredTotal ? 'warn' : requiredMatched === requiredTotal ? 'pass'
-      : (missing.length > 2 || requiredMatched / requiredTotal < 0.8) ? 'fail' : 'warn';
-    gate('must_have', 'Required terms', mustStatus,
-      requiredTotal ? requiredMatched + ' of ' + requiredTotal + ' required terms have evidence.' : 'No required terms were detected in the posting.');
-    if (missing.length) {
-      var names = missing.slice(0, 6).map(function (k) { return k.term; }).join(', ');
-      reason(mustStatus === 'fail' ? 'bad' : 'warn',
-        missing.length + ' required term' + (missing.length > 1 ? 's have' : ' has') + ' no evidence: ' + names + (missing.length > 6 ? '…' : ''));
-    } else if (requiredTotal && requiredMatched === requiredTotal) {
-      reason('good', 'All ' + requiredTotal + ' required terms have evidence in the resume.');
-    } else if (requiredTotal) {
-      reason('warn', 'No core required term is missing; ' + (requiredTotal - requiredMatched) + ' general required term' + (requiredTotal - requiredMatched === 1 ? ' still lacks' : 's still lack') + ' evidence.');
-    }
-
-    var yearsFail = exp.requiredMin > 0 && exp.yearsOk === false;
-    var yearsStatus = exp.requiredMin > 0 ? (yearsFail ? 'fail' : 'pass') : 'pass';
-    gate('experience', 'Experience', yearsStatus,
-      exp.requiredMin > 0 ? 'Posting asks for ' + exp.requiredMin + (exp.requiredMax > exp.requiredMin ? '–' + exp.requiredMax : '+') + ' years; resume shows ' + exp.foundYears + '.' : 'No years requirement was detected.');
-    if (yearsFail) reason('bad', 'The resume shows ' + exp.foundYears + ' year(s) against ' + exp.requiredMin + '+ requested.');
-    else if (exp.requiredMin > 0) reason('good', 'Experience requirement is met (' + exp.foundYears + ' year(s) shown).');
-
-    var titleStatus = !exp.title || exp.titleMatch ? 'pass' : 'warn';
-    gate('title', 'Job title', titleStatus, exp.title ? 'Target title: ' + exp.title + '.' : 'No clear target title was detected.');
-    if (exp.title && !exp.titleMatch) reason('warn', 'The resume does not show the target title "' + exp.title + '".');
-
-    var coverageFail = !!(meaning.units && meaning.units.length && coverage < 0.4);
-    var coverageStatus = !meaning.units || !meaning.units.length ? 'pass' : coverage >= 0.6 ? 'pass' : coverage >= 0.4 ? 'warn' : 'fail';
-    gate('coverage', 'Requirement coverage', coverageStatus,
-      meaning.units && meaning.units.length ? Math.round(coverage * 100) + '% of ' + meaning.units.length + ' requirement sentences have evidence.' : 'No requirement sentences were detected.');
-    if (coverageStatus === 'fail') reason('bad', 'Only ' + Math.round(coverage * 100) + '% of requirement sentences are covered.');
-    else if (coverageStatus === 'warn') reason('warn', 'Requirement coverage is ' + Math.round(coverage * 100) + '% — review the partial matches.');
-    else if (meaning.units && meaning.units.length) reason('good', Math.round(coverage * 100) + '% of requirement sentences are covered.');
-
-    if (exp.title && exp.titleMatch) reason('good', 'Resume wording matches the target job title.');
-    if (niceTotal && niceMatched) reason('good', niceMatched + ' of ' + niceTotal + ' nice-to-have terms also have evidence.');
-    if (rep.stats && rep.stats.metrics >= 3) reason('good', rep.stats.metrics + ' quantified outcomes support the claims.');
-
-    var tier = 'hold';
-    var label = 'Do not shortlist yet';
-    var tone = 'bad';
-    var summary = 'Blocking gaps remain. Review the evidence before overriding this recommendation.';
-    if (confidence === 'low') {
-      tier = 'review';
-      label = 'Manual review';
-      tone = 'warn';
-      summary = 'The file itself parsed poorly. Correct the extraction before making a screening decision.';
-    } else if (rep.total >= 82 && !missing.length && !yearsFail && !coverageFail) {
-      tier = 'shortlist';
-      label = 'Shortlist';
-      tone = 'ok';
-      summary = 'Strong evidence for the must-have requirements. Review the quoted evidence before deciding.';
-    } else if (rep.total >= 65 && missing.length <= 2 && !yearsFail) {
-      tier = 'review';
-      label = 'Review';
-      tone = 'warn';
-      summary = 'Some gaps or ambiguity remain. Compare the evidence before deciding.';
-    }
-
-    var evidence = [];
-    var units = meaning.units || [];
-    for (var i = 0; i < units.length && evidence.length < 3; i++) {
-      if (units[i].status === 'matched' && units[i].evidence) {
-        evidence.push({ requirement: units[i].text, quote: units[i].evidence });
-      }
-    }
-
-    return {
-      tier: tier,
-      label: label,
-      tone: tone,
-      summary: summary,
-      humanReview: true,
-      mustHave: { matched: requiredMatched, total: requiredTotal },
-      niceToHave: { matched: niceMatched, total: niceTotal },
-      gates: gates,
-      reasons: reasons,
-      evidence: evidence
-    };
-  }
-
-  function finalizeRep(rep) {
-    var total = 0;
-    for (var i = 0; i < rep.subs.length; i++) {
-      var s = rep.subs[i];
-      s.value = Math.max(0, Math.min(s.max, s.value));
-      total += s.value;
-    }
-    rep.total = Math.max(0, Math.min(100, Math.round(total)));
-    rep.grade = rep.total >= 90 ? 'A' : rep.total >= 80 ? 'B+' : rep.total >= 70 ? 'B' : rep.total >= 60 ? 'C' : rep.total >= 45 ? 'D' : 'F';
-    rep.verdictTone = rep.total >= 80 ? 'ok' : rep.total >= 60 ? 'warn' : 'bad';
-    rep.verdict = rep.total >= 80
-      ? 'Strong match — this resume should clear screening for this role.'
-      : rep.total >= 60
-        ? 'Decent match. Fix the missing keywords and experience gaps below and you are in the shortlist range.'
-        : 'Weak match. Fix the high-priority gaps below first, then re-run.';
-    var kwSub = null;
-    for (var k = 0; k < rep.subs.length; k++) if (rep.subs[k].key === 'keywords') { kwSub = rep.subs[k]; break; }
-    var gain = (kwSub && rep.keywords.missing.length) ? Math.max(0, kwSub.max - Math.round(kwSub.value)) : 0;
-    rep.keywords.projectedGain = gain;
-    rep.keywords.projectedTotal = Math.max(0, Math.min(100, rep.total + gain));
-    if (rep.keywords) rep.keywords.similarity = rep.meaning ? rep.meaning.docSim : rep.keywords.similarity;
-    if (rep.stats && rep.meaning) rep.stats.similarity = Math.round(rep.meaning.docSim * 100);
-    rep.shortlist = computeShortlist(rep);
-    return rep;
-  }
-
-  // Best-effort candidate name from the first meaningful line of a resume.
+  // Best-effort candidate name from the first meaningful line(s) of a resume.
   function guessResumeName(text) {
     var raw = String(text || '');
-    // Prefer a named-entity (person) if compromise is loaded.
-    if (global.nlp) {
-      try {
-        var head = raw.split(/\r?\n/).filter(Boolean).slice(0, 6).join('. ');
-        var docs = global.nlp(head);
-        var people = docs.people ? docs.people().out('array') : [];
-        for (var p = 0; p < people.length; p++) {
-          var nm = String(people[p] || '').replace(/\s+/g, ' ').trim();
-          if (nm.length >= 3 && nm.length <= 42 && !/@|\d/.test(nm)) return nm;
-        }
-      } catch (e) { /* fall through to the heuristic */ }
-    }
     var lines = raw.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean).slice(0, 6);
     for (var i = 0; i < lines.length; i++) {
       var l = lines[i].replace(/[|,]+$/, '').trim();
@@ -2602,14 +338,13 @@
     return 'Candidate';
   }
 
-  // Does the resume reuse the posting's title-ish phrasing?
-  function contentGaps(matched, all) {
-    var hasTitle = matched.some(function (k) { return /manager|engineer|developer|analyst|executive|specialist|consultant|designer|accountant|officer/i.test(k.term); });
-    return !hasTitle && all.length > 8;
+  function guessEmail(text) {
+    var m = String(text || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+    return m ? m[0] : '';
   }
 
   /* ------------------------------------------------------------------
-     6. Rendering
+     3. AI result rendering
      ------------------------------------------------------------------ */
 
   function esc(s) {
@@ -2617,333 +352,23 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  function toneColor(tone) {
-    return tone === 'ok' ? 'var(--ok)' : tone === 'warn' ? 'var(--warn)' : 'var(--bad)';
-  }
-
-  function ringHtml(total) {
-    var r = 52, c = 2 * Math.PI * r;
-    var tone = total >= 80 ? 'ok' : total >= 60 ? 'warn' : 'bad';
-    var off = c * (1 - total / 100);
-    return '<div class="ring">'
-      + '<svg width="116" height="116" viewBox="0 0 120 120">'
-      + '<circle class="ring-track" cx="60" cy="60" r="' + r + '" fill="none" stroke-width="9"/>'
-      + '<circle class="ring-fill" cx="60" cy="60" r="' + r + '" fill="none" stroke-width="9" stroke="' + toneColor(tone) + '" '
-      + 'stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + c.toFixed(1) + '" data-target="' + off.toFixed(1) + '"/>'
-      + '</svg>'
-      + '<div class="ring-text"><div><div class="ring-score">' + total + '</div><div class="ring-sub">/ 100</div></div></div>'
-      + '</div>';
-  }
-
-  function chipList(list, cls, limit) {
-    if (!list.length) return '<p class="muted small">None.</p>';
-    var shown = limit ? list.slice(0, limit) : list;
-    var html = shown.map(function (k) { return '<span class="chip ' + cls + '">' + esc(k.term || k) + '</span>'; }).join('');
-    if (limit && list.length > limit) html += '<span class="chip">+' + (list.length - limit) + ' more</span>';
-    return html;
-  }
-
-  function renderReport(rep, fileName) {
-    var s = rep.stats;
-    var html = '<p class="report-kicker">Local ATS analysis</p>';
-
-    html += '<div class="score-head">'
-      + ringHtml(rep.total)
-      + '<div class="score-meta">'
-      + '<span class="grade-chip" style="background:' + (rep.total >= 80 ? 'var(--ok-soft)' : rep.total >= 60 ? 'var(--warn-soft)' : 'var(--bad-soft)')
-      + ';color:' + toneColor(rep.verdictTone) + '">Grade ' + esc(rep.grade) + '</span>'
-      + '<h2>' + (rep.total >= 80 ? 'Strong match' : rep.total >= 60 ? 'Needs a pass' : 'High risk of rejection') + '</h2>'
-      + '<p class="verdict">' + esc(rep.verdict) + '</p>'
-      + (rep.confidence && rep.confidence.level && rep.confidence.level !== 'high'
-          ? '<p class="conf-note ' + rep.confidence.level + '">' + esc(rep.confidence.note) + '</p>'
-          : '<p class="conf-note high">Parsed cleanly — this score reflects the full resume text.</p>')
-      + '<div class="subscores">'
-      + rep.subs.map(function (sub) {
-        var w = (sub.value / sub.max) * 100;
-        var tone = w >= 75 ? 'var(--ok)' : w >= 45 ? 'var(--warn)' : 'var(--bad)';
-        return '<div class="sub"><span class="sub-label">' + esc(sub.label) + '</span>'
-          + '<span class="sub-track"><span class="sub-fill" style="width:' + w.toFixed(1) + '%;background:' + tone + '"></span></span>'
-          + '<span class="sub-val">' + sub.value + ' / ' + sub.max + '</span>'
-          + (sub.why ? '<span class="sub-why">' + esc(sub.why) + '</span>' : '') + '</div>';
-      }).join('')
-      + '</div></div></div>';
-
-    if (rep.shortlist) {
-      var sl = rep.shortlist;
-      var slTone = sl.tone === 'ok' ? 'shortlist-ok' : sl.tone === 'warn' ? 'shortlist-warn' : 'shortlist-bad';
-      html += '<div class="shortlist ' + slTone + '">'
-        + '<div class="shortlist-head"><div><span class="shortlist-badge">' + esc(sl.label) + '</span>'
-        + '<h4>Screening recommendation</h4></div><span class="shortlist-review">Human review required</span></div>'
-        + '<p class="shortlist-summary">' + esc(sl.summary) + '</p>'
-        + '<div class="shortlist-counts">'
-        + '<span><b>' + sl.mustHave.matched + ' / ' + sl.mustHave.total + '</b> required terms with evidence</span>'
-        + '<span><b>' + sl.niceToHave.matched + ' / ' + sl.niceToHave.total + '</b> nice-to-have terms with evidence</span>'
-        + '<span><b>' + sl.evidence.length + '</b> quoted evidence item' + (sl.evidence.length === 1 ? '' : 's') + '</span>'
-        + '</div>'
-        + '<div class="shortlist-gates">'
-        + sl.gates.map(function (g) {
-          var gCls = g.status === 'pass' ? 'good' : g.status === 'warn' ? 'warn' : 'bad';
-          var gLabel = g.status === 'pass' ? 'Pass' : g.status === 'warn' ? 'Review' : 'Gap';
-          return '<span class="shortlist-gate ' + gCls + '" title="' + esc(g.detail) + '">' + esc(g.label) + ': ' + gLabel + '</span>';
-        }).join('')
-        + '</div>'
-        + '<div class="shortlist-reasons">'
-        + sl.reasons.slice(0, 6).map(function (r) {
-          return '<div class="shortlist-reason ' + esc(r.tone) + '"><span class="dot"></span><span>' + esc(r.text) + '</span></div>';
-        }).join('')
-        + '</div>'
-        + (sl.evidence.length ? '<div class="shortlist-evidence"><h5>Strongest evidence</h5>'
-          + sl.evidence.map(function (e) {
-            return '<div class="shortlist-evidence-row"><p>“' + esc(e.quote) + '”</p><span>Requirement: ' + esc(e.requirement) + '</span></div>';
-          }).join('') + '</div>' : '')
-        + '</div>';
-    }
-
-    html += '<div class="kpi">'
-      + '<div><b>' + Math.round(rep.keywords.coverage * 100) + '%</b><span>Keyword coverage</span></div>'
-      + '<div><b>' + rep.keywords.missing.length + '</b><span>Missing terms</span></div>'
-      + '<div><b>' + s.words + '</b><span>Words</span></div>'
-      + '<div><b>' + (s.pages ? s.pages : '—') + '</b><span>Pages</span></div>'
-      + '<div><b>' + s.metrics + '</b><span>Quantified results</span></div>'
-      + '<div><b>' + (s.similarity != null ? s.similarity + '%' : '—') + '</b><span>JD relevance</span></div>'
-      + '</div>';
-
-    // tabs
-    var missCount = rep.keywords.missing.length;
-    var warnCount = rep.format.filter(function (f) { return f.level !== 'good'; }).length;
-    html += '<div class="tabs" role="tablist">'
-      + '<button class="tab active" data-tab="keywords" role="tab">Keywords<span class="count">' + missCount + '</span></button>'
-      + '<button class="tab" data-tab="experience" role="tab">Experience</button>'
-      + '<button class="tab" data-tab="structure" role="tab">Sections<span class="count">' + rep.structure.filter(function (c) { return !c.ok; }).length + '</span></button>'
-      + '<button class="tab" data-tab="format" role="tab">Format<span class="count">' + warnCount + '</span></button>'
-      + '<button class="tab" data-tab="suggestions" role="tab">Fix list<span class="count">' + rep.suggestions.length + '</span></button>'
-      + '<button class="tab" data-tab="parse" role="tab">What the ATS sees</button>'
-      + '</div>';
-
-    // keywords pane
-    html += '<div class="tabpane" data-pane="keywords">';
-    html += '<div class="block"><h4>Missing from your resume <span class="rule"></span>' + missCount + '</h4>'
-      + '<p class="muted small" style="margin-bottom:8px">Terms the posting asks for that an ATS will not find in your file. Add the ones you actually have.</p>'
-      + '<div class="chips">' + chipList(rep.keywords.missing, 'miss', 60) + '</div></div>';
-    if (missCount > 0 && rep.keywords.projectedGain > 0) {
-      var kwSub = null;
-      for (var ks = 0; ks < rep.subs.length; ks++) if (rep.subs[ks].key === 'keywords') { kwSub = rep.subs[ks]; break; }
-      var kwMax = kwSub ? kwSub.max : 30;
-      html += '<div class="projection">Add the ' + missCount + ' missing term' + (missCount > 1 ? 's' : '')
-        + ' you genuinely have and keyword match can rise from <b>' + (kwSub ? kwSub.value : '?') + '/' + kwMax + '</b> to <b>' + kwMax + '/' + kwMax + '</b>'
-        + ' — lifting the overall score from <b>' + rep.total + '</b> to <b>' + rep.keywords.projectedTotal + '</b> (+' + rep.keywords.projectedGain + ').</div>';
-    }
-    if (rep.meaning && rep.meaning.units && rep.meaning.units.length) {
-      var unitSrc = 'word overlap';
-      html += '<div class="block"><h4>Requirement coverage <span class="rule"></span>' + Math.round(rep.meaning.reqCov * 100) + '%</h4>'
-        + '<p class="muted small" style="margin-bottom:8px">Each requirement sentence from the posting compared with your resume using ' + unitSrc + '.</p>'
-        + '<div class="issues">';
-      var shownUnits = rep.meaning.units.slice().sort(function (a, b) {
-        var rank = { missing: 0, partial: 1, matched: 2 };
-        return rank[a.status] - rank[b.status];
-      }).slice(0, 8);
-      for (var su = 0; su < shownUnits.length; su++) {
-        var unit = shownUnits[su];
-        var uCls = unit.status === 'matched' ? 'good' : unit.status === 'partial' ? 'med' : 'high';
-        var uLabel = unit.status === 'matched' ? 'Covered' : unit.status === 'partial' ? 'Partial' : 'Missing';
-        html += '<div class="issue ' + uCls + '"><span class="dot"></span><div><h5>' + uLabel
-          + (unit.coverage != null ? ' · ' + Math.round(unit.coverage * 100) + '%' : '') + '</h5><p>' + esc(unit.text)
-          + (unit.evidence ? '<br><span class="muted small">Closest resume line: ' + esc(unit.evidence) + '</span>' : '') + '</p></div></div>';
-      }
-      html += '</div></div>';
-    }
-    if (rep.meaning && rep.meaning.keyphrases && rep.meaning.keyphrases.length) {
-      html += '<div class="block"><h4>Job-posting phrases <span class="rule"></span></h4>'
-        + '<p class="muted small" style="margin-bottom:8px">Recurring phrases pulled from the posting itself. Work the ones you genuinely do into your bullets.</p>'
-        + '<div class="chips">' + rep.meaning.keyphrases.map(function (p) { return '<span class="chip soft">' + esc(p) + '</span>'; }).join('') + '</div></div>';
-    }
-    html += '<div class="block"><h4>Matched <span class="rule"></span>' + rep.keywords.matched.length + '</h4>'
-      + '<div class="chips">' + chipList(rep.keywords.matched, 'hit', 60) + '</div></div>';
-    var coreGaps = rep.keywords.coreMissing || [];
-    if (coreGaps.length) {
-      html += '<div class="block"><h4>Priority gaps — core skills <span class="rule"></span></h4>'
-        + '<div class="chips">' + chipList(coreGaps, 'soft', 40) + '</div></div>';
-    }
-    html += '</div>';
-
-    // experience pane
-    var exp = rep.experience;
-    html += '<div class="tabpane" data-pane="experience" hidden><div class="block"><h4>Experience match vs job description <span class="rule"></span></h4>'
-      + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">'
-      + '<div class="issue ' + (exp.yearsOk ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Years of experience</h5><p>'
-      + 'JD asks: ' + (exp.requiredMin ? exp.requiredMin + (exp.requiredMax > exp.requiredMin ? '–' + exp.requiredMax : '+') + ' years' : 'not specified')
-      + ' · Resume shows: ' + exp.foundYears + ' year(s).</p></div></div>'
-      + '<div class="issue ' + (exp.levelOk ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Seniority level</h5><p>'
-      + 'JD: ' + esc(exp.jdLevel) + ' · Resume: ' + esc(exp.resumeLevel) + '.</p></div></div>'
-      + '<div class="issue ' + (exp.domainMatch ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Department / domain</h5><p>'
-      + 'JD: ' + esc(exp.jdDomains.join(', ') || 'not specified') + ' · Resume: ' + esc(exp.resumeDomains.join(', ') || 'not detected') + '.</p></div></div>'
-      + '<div class="issue ' + (exp.titleMatch ? 'good' : 'high') + '"><span class="dot"></span><div><h5>Job title alignment</h5><p>'
-      + 'JD title: "' + esc(exp.title) + '" · Match: ' + (exp.titleMatch ? 'yes' : 'no') + '.</p></div></div>'
-      + '</div>'
-      + '<div class="block"><h4>Missing core keywords <span class="rule"></span>' + coreGaps.length + '</h4>'
-      + '<p class="muted small" style="margin-bottom:8px">Required terms the posting asks for that are missing from your resume.</p>'
-      + '<div class="chips">' + (coreGaps.length ? chipList(coreGaps, 'soft', 40) : '<span class="muted small">None — all core required terms found.</span>') + '</div></div>'
-      + '</div></div>';
-
-    // structure pane
-    html += '<div class="tabpane" data-pane="structure" hidden><div class="checks">';
-    html += rep.structure.map(function (c) {
-      var mark = c.level === 'yes' ? '\u2713' : c.level === 'warn' ? '!' : '\u2715';
-      var cls = c.level === 'yes' ? 'yes' : c.level === 'warn' ? 'warn' : 'no';
-      return '<div class="check"><span class="mark ' + cls + '">' + mark + '</span><span>' + esc(c.label)
-        + '<span class="why">' + esc(c.why) + '</span></span></div>';
-    }).join('');
-    html += '</div></div>';
-
-    // format pane
-    html += '<div class="tabpane" data-pane="format" hidden><div class="issues">';
-    html += rep.format.map(function (f) {
-      var cls = f.level === 'good' ? 'good' : f.level === 'high' ? 'high' : f.level === 'med' ? 'med' : 'low';
-      return '<div class="issue ' + cls + '"><span class="dot"></span><div><h5>' + esc(f.title) + '</h5><p>' + esc(f.detail) + '</p></div></div>';
-    }).join('');
-    html += '</div></div>';
-
-    // suggestions pane
-    html += '<div class="tabpane" data-pane="suggestions" hidden><div class="issues">';
-    html += rep.suggestions.map(function (f) {
-      var cls = f.level === 'good' ? 'good' : f.level === 'high' ? 'high' : f.level === 'med' ? 'med' : 'low';
-      return '<div class="issue ' + cls + '"><span class="dot"></span><div><h5>' + esc(f.title) + '</h5><p>' + esc(f.detail) + '</p></div></div>';
-    }).join('');
-    html += '</div></div>';
-
-    // parse preview
-    html += '<div class="tabpane" data-pane="parse" hidden>'
-      + '<p class="muted small" style="margin-bottom:8px">This is exactly the text an ATS extracts from your file. If the order looks scrambled or content is missing here, the complaint is real — fix the file, not the wording.</p>'
-      + '<div class="parse-preview">' + esc(rep.text) + '</div></div>';
-
-    // outcome email for a single resume
-    var candName = guessResumeName(rep.text);
-    var candEmail = rep.stats.email || '';
-    html += '<div class="block" style="margin-top:18px">'
-      + '<h4>Email this candidate <span class="rule"></span></h4>'
-      + '<p class="muted small" style="margin-bottom:8px">Uses the same saved templates and Brevo sender as bulk mode. The candidate email is read from the resume — you can correct it here.</p>'
-      + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">'
-      + '<label class="note" style="flex:1 1 220px">Candidate email<input class="inp" id="singleTo" type="email" value="' + esc(candEmail) + '" placeholder="candidate@example.com"></label>'
-      + '<label class="note">Outcome<select class="inp" id="singleDecision" style="width:auto"><option value="select">Selected</option><option value="reject">Rejected</option></select></label>'
-      + '<button class="ghost" id="btnSingleSend" type="button"' + (candEmail ? '' : '') + '>Send outcome email</button>'
-      + '</div></div>';
-
-    html += '<div class="report-actions">'
-      + '<button class="ghost" id="btnCopy" type="button">Copy summary</button>'
-      + '<button class="ghost" id="btnDownload" type="button">Download report (.txt)</button>'
-      + '<button class="ghost" id="btnPrint" type="button">Print / save as PDF</button>'
-      + '</div>';
-
-    return html;
-  }
-
-  /* ------------------------------------------------------------------
-     7. UI wiring
-     ------------------------------------------------------------------ */
-
-  // Shared with bulk.js
-  global.ATS_ENGINE = {
-    analyze: analyze,
-    renderReport: renderReport,
-    renderAiReview: renderAiReview,
-    extractFile: extractFile,
-    extractJdKeywords: extractJdKeywords,
-    detectSections: detectSections,
-    words: words,
-    normalize: normalize,
-    esc: esc
-  };
-
-  if (typeof document === 'undefined') {
-    global.__ATS__ = {
-      analyze: analyze,
-      extractJdKeywords: extractJdKeywords,
-      detectOrGroups: detectOrGroups,
-      keywordSpans: keywordSpans,
-      keyphraseCandidates: keyphraseCandidates,
-      extractRequirementUnits: extractRequirementUnits,
-      extractJdRequirements: extractJdRequirements,
-      extractResumeUnits: extractResumeUnits,
-      buildMeaning: buildMeaning,
-      matchKeywords: matchKeywords,
-      normalize: normalize,
-      detectSections: detectSections,
-      words: words,
-      stem: stem,
-      hasPhrase: hasPhrase,
-      synonymsOf: synonymsOf,
-      textSimilarity: textSimilarity,
-      cleanExtractedText: cleanExtractedText,
-      columnSplitX: columnSplitX,
-      itemsToText: itemsToText,
-      parseMonthYear: parseMonthYear,
-      unionYears: unionYears,
-      CERTIFICATIONS: CERTIFICATIONS,
-      ALL_SKILLS: ALL_SKILLS,
-      SKILL_REGISTRY: SKILL_REGISTRY
-    };
-    if (typeof module !== 'undefined' && module.exports) module.exports = global.__ATS__;
-    return;
-  }
-
-  var $ = function (sel) { return document.querySelector(sel); };
-  var state = { file: null, extraction: null, report: null, fileName: '', aiSeq: 0, aiRequest: null };
-
-  var elJd = $('#jd'), elResumeText = $('#resumeText'), elDrop = $('#drop'), elFileInput = $('#file');
-  var elFileInfo = $('#fileInfo'), elFileName = $('#fileName'), elFileMeta = $('#fileMeta');
-  var elAnalyze = $('#btnAnalyze'), elHint = $('#hint'), elResults = $('#results');
-  var elReport = $('#report'), elEmpty = $('#emptyState'), elJdCount = $('#jdCount');
-  var elProgress = $('#progress'), elProgressBar = $('#progressBar');
-  var elAiReview = $('#aiReview');
-  var AI_REQUEST_TIMEOUT_MS = 65000;
-
-  function wordCount(s) { return (String(s).match(/\S+/g) || []).length; }
-
-  function refreshGate() {
-    var jdOk = wordCount(elJd.value) >= 12;
-    var resOk = !!state.extraction || wordCount(elResumeText.value) >= 40;
-    elAnalyze.disabled = !(jdOk && resOk);
-    if (!jdOk && !resOk) elHint.textContent = 'Add a job description (a dozen words at least) and a resume to start.';
-    else if (!jdOk) elHint.textContent = 'Paste the job description — keywords come from it.';
-    else if (!resOk) elHint.textContent = 'Add a resume file, or paste the resume text.';
-    else elHint.textContent = 'Ready when you are.';
-  }
-
-  function currentInputs() {
+  function normalizeAiData(data) {
+    var r = (data && data.review && typeof data.review === 'object') ? data.review : {};
+    function list(v) { return Array.isArray(v) ? v : []; }
+    var score = (typeof r.score === 'number' && isFinite(r.score)) ? Math.max(0, Math.min(100, Math.round(r.score))) : null;
+    var decision = r.decision === 'select' ? 'select' : r.decision === 'reject' ? 'reject' : '';
     return {
-      jdText: elJd.value,
-      resumeText: state.extraction ? state.extraction.text : elResumeText.value
+      score: score,
+      decision: decision,
+      summary: typeof r.summary === 'string' ? r.summary : '',
+      matched: list(r.matched_requirements),
+      missing: list(r.missing_requirements),
+      strengths: list(r.strengths),
+      concerns: list(r.concerns),
+      edits: list(r.suggested_edits),
+      model: data && data.model ? String(data.model) : '',
+      routedVia: data && data.routedVia ? String(data.routedVia) : ''
     };
-  }
-
-  function inputsReadyForAi(jdText, resumeText) {
-    return wordCount(jdText) >= 12 && wordCount(resumeText) >= 40;
-  }
-
-  function clearAiReview() {
-    if (!elAiReview) return;
-    elAiReview.hidden = true;
-    elAiReview.innerHTML = '';
-    if (elReport.hidden) elEmpty.hidden = false;
-  }
-
-  function cancelAiRequest() {
-    if (state.aiRequest) {
-      try { state.aiRequest.controller.abort(); } catch (e) {}
-      state.aiRequest = null;
-    }
-  }
-
-  function buildRedactedInputs() {
-    var privacy = global.ATS_PRIVACY;
-    var src = currentInputs();
-    if (!privacy || !inputsReadyForAi(src.jdText, src.resumeText)) return null;
-    return privacy.redactBundle(src.jdText, src.resumeText);
-  }
-
-  function clearAiForInputChange() {
-    cancelAiRequest();
-    clearAiReview();
   }
 
   function renderAiLoading() {
@@ -2961,34 +386,30 @@
 
   function aiBulletList(items, emptyText) {
     if (!items || !items.length) return '<p class="muted small">' + esc(emptyText) + '</p>';
-    return '<ul class="ai-bullets">' + items.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>';
+    return '<ul class="ai-bullets">' + items.map(function (item) {
+      var text = (item && typeof item === 'object') ? (item.text || item.point || item.detail || '') : item;
+      return '<li>' + esc(text) + '</li>';
+    }).join('') + '</ul>';
   }
 
   function renderAiReview(data) {
-    var r = (data && data.review) || {};
-    var matched = Array.isArray(r.matched_requirements) ? r.matched_requirements : [];
-    var missing = Array.isArray(r.missing_requirements) ? r.missing_requirements : [];
-    var strengths = Array.isArray(r.strengths) ? r.strengths : [];
-    var concerns = Array.isArray(r.concerns) ? r.concerns : [];
-    var edits = Array.isArray(r.suggested_edits) ? r.suggested_edits : [];
-    var score = (typeof r.score === 'number' && isFinite(r.score)) ? Math.max(0, Math.min(100, Math.round(r.score))) : null;
-    var decision = r.decision === 'select' ? 'select' : r.decision === 'reject' ? 'reject' : '';
-    var hasDecision = score !== null || decision;
+    var r = normalizeAiData(data);
+    var hasDecision = r.score !== null || r.decision;
     var meta = [];
-    if (data && data.model) meta.push('Model: ' + data.model);
-    if (data && data.routedVia) meta.push('Routed via: ' + data.routedVia);
-    var html = '<div class="ai-review" data-ai-review="1" data-ai-decision="' + esc(decision) + '">'
+    if (r.model) meta.push('Model: ' + r.model);
+    if (r.routedVia) meta.push('Routed via: ' + r.routedVia);
+    var html = '<div class="ai-review" data-ai-review="1" data-ai-decision="' + esc(r.decision) + '">'
       + '<div class="ai-review-head"><div><span class="ai-badge">AI analysis result</span><h3>' + (hasDecision ? 'AI match score &amp; decision' : 'AI analysis') + '</h3></div>'
       + '<span class="muted tiny">' + esc(meta.join(' · ') || 'AI-generated result') + '</span></div>';
     if (hasDecision) {
-      html += '<div class="ai-decision ' + (decision || 'neutral') + '">';
-      if (score !== null) {
+      html += '<div class="ai-decision ' + (r.decision || 'neutral') + '">';
+      if (r.score !== null) {
         html += '<div class="ai-score-box"><span class="ai-score-label">AI score</span>'
-          + '<span class="ai-score-num">' + score + '</span><span class="ai-score-den">/ 100</span></div>';
+          + '<span class="ai-score-num">' + r.score + '</span><span class="ai-score-den">/ 100</span></div>';
       }
-      if (decision) {
-        html += '<div class="ai-verdict-box"><span class="ai-verdict-badge">' + (decision === 'select' ? 'SELECT' : 'REJECT') + '</span>'
-          + '<span class="ai-verdict-text">' + (decision === 'select'
+      if (r.decision) {
+        html += '<div class="ai-verdict-box"><span class="ai-verdict-badge">' + (r.decision === 'select' ? 'SELECT' : 'REJECT') + '</span>'
+          + '<span class="ai-verdict-text">' + (r.decision === 'select'
             ? 'AI recommends selecting this candidate for the role.'
             : 'AI recommends rejecting this candidate for the role.') + '</span></div>';
       }
@@ -2996,18 +417,18 @@
     }
     if (r.summary) html += '<p class="ai-review-summary">' + esc(r.summary) + '</p>';
 
-    html += '<div class="ai-review-grid"><div class="ai-col"><h4>Matched requirements <span class="rule"></span>' + matched.length + '</h4>';
-    if (matched.length) {
-      html += matched.map(function (m) {
+    html += '<div class="ai-review-grid"><div class="ai-col"><h4>Matched requirements <span class="rule"></span>' + r.matched.length + '</h4>';
+    if (r.matched.length) {
+      html += r.matched.map(function (m) {
         return '<div class="ai-item match"><h5>' + esc(m.requirement || 'Matched requirement') + '</h5>'
           + (m.evidence ? '<p>' + esc(m.evidence) + '</p>' : '') + '</div>';
       }).join('');
     } else {
       html += '<p class="muted small">No matched requirements returned.</p>';
     }
-    html += '</div><div class="ai-col"><h4>Missing requirements <span class="rule"></span>' + missing.length + '</h4>';
-    if (missing.length) {
-      html += missing.map(function (m) {
+    html += '</div><div class="ai-col"><h4>Missing requirements <span class="rule"></span>' + r.missing.length + '</h4>';
+    if (r.missing.length) {
+      html += r.missing.map(function (m) {
         return '<div class="ai-item gap"><h5>' + esc(m.requirement || 'Missing requirement') + '</h5>'
           + (m.why ? '<p>' + esc(m.why) + '</p>' : '') + '</div>';
       }).join('');
@@ -3017,13 +438,13 @@
     html += '</div></div>';
 
     html += '<div class="ai-review-grid" style="margin-top:12px"><div class="ai-col"><h4>Strengths <span class="rule"></span></h4>'
-      + aiBulletList(strengths, 'No strengths returned.') + '</div>'
+      + aiBulletList(r.strengths, 'No strengths returned.') + '</div>'
       + '<div class="ai-col"><h4>Concerns <span class="rule"></span></h4>'
-      + aiBulletList(concerns, 'No concerns returned.') + '</div></div>';
+      + aiBulletList(r.concerns, 'No concerns returned.') + '</div></div>';
 
-    html += '<div class="ai-col" style="margin-top:12px"><h4>Suggested edits <span class="rule"></span>' + edits.length + '</h4>';
-    if (edits.length) {
-      html += '<div class="issues">' + edits.map(function (e) {
+    html += '<div class="ai-col" style="margin-top:12px"><h4>Suggested edits <span class="rule"></span>' + r.edits.length + '</h4>';
+    if (r.edits.length) {
+      html += '<div class="issues">' + r.edits.map(function (e) {
         return '<div class="issue low"><span class="dot"></span><div><h5>' + esc(e.issue || 'Suggested edit') + '</h5>'
           + (e.suggestion ? '<p>' + esc(e.suggestion) + '</p>' : '') + '</div></div>';
       }).join('') + '</div>';
@@ -3031,22 +452,308 @@
       html += '<p class="muted small">No suggested edits returned.</p>';
     }
     html += '</div>';
-    html += '<p class="ai-review-foot">AI-generated scoring and recommendations can be wrong — verify every claim and quoted evidence before making a hiring decision. Only a redacted copy of the JD and resume was sent. The local ATS analysis below is shown for reference.</p></div>';
+    html += '<p class="ai-review-foot">AI-generated scoring and recommendations can be wrong — verify every claim and quoted evidence before making a hiring decision. Only a redacted copy of the JD and resume was sent.</p></div>';
     return html;
   }
 
-  function runAiScreening() {
+  function renderSingleTools(data, ctx) {
+    var r = normalizeAiData(data);
+    var email = guessEmail(ctx && ctx.resumeText);
+    var decision = r.decision || 'select';
+    return '<div class="ai-single-tools" data-single-tools="1">'
+      + '<div class="ai-tools-head"><h4>Candidate outcome email <span class="rule"></span></h4>'
+      + '<p class="muted small">Uses your saved templates and email service. The address is read from the resume — correct it here if needed.</p></div>'
+      + '<div class="ai-tools-row">'
+      + '<label class="note ai-to">Candidate email<input class="inp" id="singleTo" type="email" value="' + esc(email) + '" placeholder="candidate@example.com"></label>'
+      + '<label class="note">Outcome<select class="inp" id="singleDecision">'
+      + '<option value="select"' + (decision === 'select' ? ' selected' : '') + '>Selected</option>'
+      + '<option value="reject"' + (decision === 'reject' ? ' selected' : '') + '>Rejected</option>'
+      + '</select></label>'
+      + '<button class="ghost" id="btnSingleSend" type="button">Send outcome email</button>'
+      + '</div>'
+      + '<div class="report-actions">'
+      + '<button class="ghost" id="btnCopy" type="button">Copy summary</button>'
+      + '<button class="ghost" id="btnDownload" type="button">Download report (.txt)</button>'
+      + '<button class="ghost" id="btnPrint" type="button">Print / save as PDF</button>'
+      + '</div></div>';
+  }
+
+  function reportText(data, ctx) {
+    var r = normalizeAiData(data);
+    ctx = ctx || {};
+    var L = [];
+    L.push('AI RESUME ANALYSIS');
+    L.push(new Date().toLocaleString());
+    if (ctx.fileName) L.push('File: ' + ctx.fileName);
+    L.push('');
+    L.push('SCORE: ' + (r.score !== null ? r.score + '/100' : 'not returned'));
+    L.push('DECISION: ' + (r.decision ? r.decision.toUpperCase() : 'not returned'));
+    if (r.model) L.push('Model: ' + r.model + (r.routedVia ? ' (' + r.routedVia + ')' : ''));
+    L.push('');
+    L.push('SUMMARY:');
+    L.push('  ' + (r.summary || 'Not returned.'));
+    L.push('');
+    L.push('MATCHED REQUIREMENTS (' + r.matched.length + '):');
+    if (r.matched.length) r.matched.forEach(function (m, i) {
+      L.push('  ' + (i + 1) + '. ' + (m.requirement || 'Matched requirement') + (m.evidence ? ' — ' + m.evidence : ''));
+    }); else L.push('  None returned.');
+    L.push('');
+    L.push('MISSING REQUIREMENTS (' + r.missing.length + '):');
+    if (r.missing.length) r.missing.forEach(function (m, i) {
+      L.push('  ' + (i + 1) + '. ' + (m.requirement || 'Missing requirement') + (m.why ? ' — ' + m.why : ''));
+    }); else L.push('  None returned.');
+    L.push('');
+    L.push('STRENGTHS (' + r.strengths.length + '):');
+    if (r.strengths.length) r.strengths.forEach(function (v) { L.push('  - ' + ((v && typeof v === 'object') ? (v.text || v.point || '') : v)); });
+    else L.push('  None returned.');
+    L.push('');
+    L.push('CONCERNS (' + r.concerns.length + '):');
+    if (r.concerns.length) r.concerns.forEach(function (v) { L.push('  - ' + ((v && typeof v === 'object') ? (v.text || v.point || '') : v)); });
+    else L.push('  None returned.');
+    L.push('');
+    L.push('SUGGESTED EDITS (' + r.edits.length + '):');
+    if (r.edits.length) r.edits.forEach(function (e, i) {
+      L.push('  ' + (i + 1) + '. ' + (e.issue || 'Suggested edit') + (e.suggestion ? ' — ' + e.suggestion : ''));
+    }); else L.push('  None returned.');
+    L.push('');
+    L.push('AI-generated results can be wrong — verify every claim and quoted evidence before deciding.');
+    return L.join('\n');
+  }
+
+  /* ------------------------------------------------------------------
+     4. Node test exports (pure helpers only)
+     ------------------------------------------------------------------ */
+
+  if (typeof document === 'undefined') {
+    global.__ATS__ = {
+      cleanExtractedText: cleanExtractedText,
+      stripPageArtifacts: stripPageArtifacts,
+      columnSplitX: columnSplitX,
+      itemsToText: itemsToText,
+      groupLines: groupLines,
+      lineToText: lineToText,
+      isHeading: isHeading,
+      guessResumeName: guessResumeName,
+      guessEmail: guessEmail,
+      esc: esc,
+      renderAiReview: function (data) { return renderAiReview(data); },
+      renderSingleTools: function (data, ctx) { return renderSingleTools(data, ctx); },
+      reportText: reportText
+    };
+    if (typeof module !== 'undefined' && module.exports) module.exports = global.__ATS__;
+    return;
+  }
+
+  /* ------------------------------------------------------------------
+     5. UI wiring — Single check (AI only)
+     ------------------------------------------------------------------ */
+
+  var $ = function (sel) { return document.querySelector(sel); };
+  var state = {
+    file: null,
+    extraction: null,
+    fileName: '',
+    aiSeq: 0,
+    aiRequest: null,
+    aiBusy: false,
+    lastAi: null,
+    ai: { checked: false, checking: false, configured: false, provider: '', label: '', model: '', message: '' },
+    statusPromise: null
+  };
+
+  var elJd = $('#jd'), elResumeText = $('#resumeText'), elDrop = $('#drop'), elFileInput = $('#file');
+  var elFileInfo = $('#fileInfo'), elFileName = $('#fileName'), elFileMeta = $('#fileMeta');
+  var elAnalyze = $('#btnAnalyze'), elHint = $('#hint'), elResults = $('#results');
+  var elEmpty = $('#emptyState'), elJdCount = $('#jdCount');
+  var elProgress = $('#progress'), elProgressBar = $('#progressBar');
+  var elAiReview = $('#aiReview');
+  var AI_REQUEST_TIMEOUT_MS = 65000;
+  var JD_MIN = 20, JD_MAX = 12000, RESUME_MIN = 40, RESUME_MAX = 16000;
+
+  function wordCount(s) { return (String(s).match(/\S+/g) || []).length; }
+
+  function aiFeatureEnabled() {
+    return !!global.location && location.protocol !== 'file:' && !!global.ATS_PRIVACY;
+  }
+
+  function checkAiStatus(force) {
+    if (!aiFeatureEnabled()) {
+      var localMessage = (global.location && location.protocol === 'file:')
+        ? 'AI analysis needs the hosted web app — opening index.html directly has no AI service. Use your deployed URL or run the server.'
+        : 'AI analysis is unavailable on this page.';
+      state.ai = { checked: true, checking: false, configured: false, provider: '', label: '', model: '', message: localMessage };
+      refreshGate();
+      return Promise.resolve(state.ai);
+    }
+    if (!force && state.statusPromise) return state.statusPromise;
+    if (state.ai.checked && !state.ai.checking) state.ai.checking = true;
+    refreshGate();
+    var p = fetch('/api/status', { method: 'GET', cache: 'no-store' })
+      .then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (j) { return { ok: r.ok, body: j }; });
+      })
+      .then(function (res) {
+        var ai = res.body && res.body.ai;
+        if (!res.ok || !ai || typeof ai !== 'object') throw new Error('AI status missing');
+        return {
+          checked: true, checking: false,
+          configured: !!ai.configured,
+          provider: ai.provider || '', label: ai.label || '', model: ai.model || '',
+          message: ai.message || ''
+        };
+      })
+      .catch(function () {
+        return {
+          checked: true, checking: false, configured: false,
+          provider: '', label: '', model: '',
+          message: 'Could not check AI configuration. Check the connection or deployment settings, then reload.'
+        };
+      })
+      .then(function (ai) {
+        state.ai = ai;
+        refreshGate();
+        return ai;
+      });
+    state.statusPromise = p;
+    return p;
+  }
+
+  function refreshGate() {
+    var jdLen = elJd.value.trim().length;
+    var resText = state.extraction ? state.extraction.text : elResumeText.value;
+    var resLen = String(resText || '').trim().length;
+    var jdOk = jdLen >= JD_MIN && jdLen <= JD_MAX;
+    var resOk = resLen >= RESUME_MIN && resLen <= RESUME_MAX;
+    var aiReady = !!(state.ai && state.ai.checked && state.ai.configured);
+    var checking = !!(state.ai && (state.ai.checking || !state.ai.checked));
+    elAnalyze.disabled = !(jdOk && resOk && aiReady && !state.aiBusy);
+    elAnalyze.textContent = state.aiBusy ? 'Analyzing…' : 'Analyze resume';
+
+    if (state.aiBusy) elHint.textContent = 'Analyzing the redacted resume and job description with AI…';
+    else if (checking) elHint.textContent = 'Checking AI service…';
+    else if (!aiReady) elHint.textContent = (state.ai && state.ai.message) || 'AI analysis is not configured. Add AI_API_KEY in your deployment environment, then reload.';
+    else if (!jdLen) elHint.textContent = 'Paste the job description to start.';
+    else if (jdLen < JD_MIN) elHint.textContent = 'The job description must be at least ' + JD_MIN + ' characters.';
+    else if (jdLen > JD_MAX) elHint.textContent = 'The job description is longer than ' + JD_MAX.toLocaleString() + ' characters. Shorten it before analysis.';
+    else if (!resLen) elHint.textContent = 'Add a resume file, or paste the resume text.';
+    else if (resLen < RESUME_MIN) elHint.textContent = 'The resume must contain at least ' + RESUME_MIN + ' characters.';
+    else if (resLen > RESUME_MAX) elHint.textContent = 'The resume text is longer than ' + RESUME_MAX.toLocaleString() + ' characters. Shorten it before analysis.';
+    else elHint.textContent = 'Ready — ' + (state.ai.label || 'AI') + ' will analyze the redacted job description and resume.';
+  }
+
+  function currentInputs() {
+    return {
+      jdText: elJd.value,
+      resumeText: state.extraction ? state.extraction.text : elResumeText.value
+    };
+  }
+
+  function inputsReadyForAi(jdText, resumeText) {
+    var jdLen = String(jdText || '').trim().length;
+    var resLen = String(resumeText || '').trim().length;
+    return jdLen >= JD_MIN && jdLen <= JD_MAX && resLen >= RESUME_MIN && resLen <= RESUME_MAX;
+  }
+
+  function clearAiReview() {
+    if (!elAiReview) return;
+    elAiReview.hidden = true;
+    elAiReview.innerHTML = '';
+    state.lastAi = null;
+    if (elEmpty) elEmpty.hidden = false;
+  }
+
+  function cancelAiRequest() {
+    if (state.aiRequest) {
+      try { state.aiRequest.controller && state.aiRequest.controller.abort(); } catch (e) {}
+      state.aiRequest = null;
+    }
+    state.aiBusy = false;
+    refreshGate();
+  }
+
+  function buildRedactedInputs() {
+    var privacy = global.ATS_PRIVACY;
+    var src = currentInputs();
+    if (!privacy || !inputsReadyForAi(src.jdText, src.resumeText)) return null;
+    return privacy.redactBundle(src.jdText, src.resumeText);
+  }
+
+  function clearAiForInputChange() {
     cancelAiRequest();
     clearAiReview();
-    if (location.protocol === 'file:' || !global.ATS_PRIVACY) return;
+    refreshGate();
+  }
+
+  function wireSingleResult(data, ctx) {
+    var r = normalizeAiData(data);
+    var decisionSelect = elAiReview.querySelector('#singleDecision');
+    if (decisionSelect && r.decision) decisionSelect.value = r.decision;
+
+    var btnCopy = elAiReview.querySelector('#btnCopy');
+    if (btnCopy) btnCopy.addEventListener('click', function () {
+      copyText(reportText(data, ctx));
+      btnCopy.textContent = 'Copied';
+      setTimeout(function () { btnCopy.textContent = 'Copy summary'; }, 1400);
+    });
+
+    var btnDl = elAiReview.querySelector('#btnDownload');
+    if (btnDl) btnDl.addEventListener('click', function () {
+      downloadText('ai-analysis.txt', reportText(data, ctx));
+    });
+
+    var btnPrint = elAiReview.querySelector('#btnPrint');
+    if (btnPrint) btnPrint.addEventListener('click', function () { window.print(); });
+
+    var btnSingle = elAiReview.querySelector('#btnSingleSend');
+    if (btnSingle) btnSingle.addEventListener('click', function () {
+      var B = global.ATS_BULK;
+      if (!B || !B.sendSingle) { elHint.textContent = 'bulk.js is missing — cannot send email.'; return; }
+      var to = elAiReview.querySelector('#singleTo').value.trim();
+      var decision = elAiReview.querySelector('#singleDecision').value;
+      var name = guessResumeName(ctx.resumeText);
+      btnSingle.disabled = true;
+      var old = btnSingle.textContent;
+      btnSingle.textContent = 'Sending…';
+      B.sendSingle(decision, to, name, elJd.value, data).catch(function (err) {
+        elHint.textContent = (err && err.message) ? err.message : 'Could not send email.';
+      }).then(function () {
+        btnSingle.disabled = false;
+        btnSingle.textContent = old;
+      });
+    });
+  }
+
+  function runAiScreening() {
+    if (state.aiBusy) return;
+    cancelAiRequest();
+    clearAiReview();
+    if (!state.ai || !state.ai.checked || !state.ai.configured) {
+      elAiReview.innerHTML = renderAiError((state.ai && state.ai.message) || 'AI analysis is not configured.');
+      elAiReview.hidden = false;
+      elEmpty.hidden = true;
+      return;
+    }
+    if (location.protocol === 'file:' || !global.ATS_PRIVACY) {
+      elAiReview.innerHTML = renderAiError('AI analysis needs the hosted web app. Opening index.html directly has no AI service.');
+      elAiReview.hidden = false;
+      elEmpty.hidden = true;
+      return;
+    }
+    var src = currentInputs();
     var bundle = buildRedactedInputs();
-    if (!bundle) return;
+    if (!bundle) {
+      refreshGate();
+      return;
+    }
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var id = ++state.aiSeq;
     state.aiRequest = { id: id, controller: controller };
+    state.aiBusy = true;
+    refreshGate();
     elAiReview.innerHTML = renderAiLoading();
     elAiReview.hidden = false;
     elEmpty.hidden = true;
+
     var timeoutId = setTimeout(function () { if (controller) controller.abort(); }, AI_REQUEST_TIMEOUT_MS);
     function isCurrent() { return !!(state.aiRequest && state.aiRequest.id === id); }
 
@@ -3071,24 +778,29 @@
       });
     }).then(function (data) {
       if (!isCurrent()) return;
-      elAiReview.innerHTML = renderAiReview(data);
+      clearTimeout(timeoutId);
+      state.aiRequest = null;
+      state.aiBusy = false;
+      var ctx = { fileName: state.fileName || 'Pasted resume', resumeText: src.resumeText };
+      state.lastAi = { data: data, ctx: ctx };
+      elAiReview.innerHTML = renderAiReview(data) + renderSingleTools(data, ctx);
       elAiReview.hidden = false;
       elEmpty.hidden = true;
-      var review = (data && data.review) || {};
-      var decision = review.decision === 'select' ? 'select' : review.decision === 'reject' ? 'reject' : '';
-      var decisionSelect = elReport ? elReport.querySelector('#singleDecision') : null;
-      if (decisionSelect && decision) decisionSelect.value = decision;
+      wireSingleResult(data, ctx);
+      refreshGate();
+      if (window.innerWidth < 980) elResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }).catch(function (err) {
       if (!isCurrent()) return;
+      clearTimeout(timeoutId);
+      state.aiRequest = null;
+      state.aiBusy = false;
       var message = err && err.name === 'AbortError'
         ? 'AI analysis timed out after ' + Math.round(AI_REQUEST_TIMEOUT_MS / 1000) + ' seconds.'
         : ((err && err.message) || 'AI analysis failed.');
       elAiReview.innerHTML = renderAiError(message);
       elAiReview.hidden = false;
       elEmpty.hidden = true;
-    }).then(function () {
-      clearTimeout(timeoutId);
-      if (isCurrent()) state.aiRequest = null;
+      refreshGate();
     });
   }
 
@@ -3119,18 +831,16 @@
         bits.push(wordCount(res.text) + ' words extracted');
         if (meta.scanned) bits.push('looks scanned');
         elFileMeta.textContent = bits.join(' · ');
-        if (meta.scanned || wordCount(res.text) < 30) {
+        if (meta.scanned || wordCount(res.text) < 10) {
           elFileMeta.textContent += ' — almost no text could be read.';
         }
-        refreshGate();
         clearAiForInputChange();
       })
       .catch(function (err) {
         state.extraction = null;
         elFileMeta.textContent = 'Could not read this file.';
-        elHint.textContent = err.message || String(err);
-        refreshGate();
         clearAiForInputChange();
+        elHint.textContent = err.message || String(err);
       })
       .then(function () { setBusy(false); });
   }
@@ -3179,113 +889,11 @@
   });
 
   elAnalyze.addEventListener('click', function () {
-    var jdText = elJd.value;
-    var resumeText = state.extraction ? state.extraction.text : elResumeText.value;
-    var meta = state.extraction ? state.extraction.meta : { kind: 'text' };
-    if (!wordCount(resumeText)) { elHint.textContent = 'The resume has no readable text.'; return; }
-
-    var rep = analyze(jdText, resumeText, meta);
-    rep.fileName = state.fileName;
-    state.report = rep;
-
-    function paint(r) {
-      elEmpty.hidden = true;
-      elReport.hidden = false;
-      elReport.innerHTML = renderReport(r);
-      wireReport(r);
-      requestAnimationFrame(function () {
-        var ring = elReport.querySelector('.ring-fill');
-        if (ring) ring.style.strokeDashoffset = ring.getAttribute('data-target');
-      });
-    }
-
-    paint(rep);
+    var src = currentInputs();
+    if (!state.ai || !state.ai.configured) { refreshGate(); return; }
+    if (!inputsReadyForAi(src.jdText, src.resumeText)) { refreshGate(); return; }
     runAiScreening();
-
-    if (window.innerWidth < 980) elResults.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
-
-  function switchTab(name) {
-    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
-      t.classList.toggle('active', t.getAttribute('data-tab') === name);
-    });
-    Array.prototype.forEach.call(document.querySelectorAll('.tabpane'), function (p) {
-      p.hidden = p.getAttribute('data-pane') !== name;
-    });
-  }
-
-  function wireReport(rep) {
-    Array.prototype.forEach.call(elReport.querySelectorAll('.tab'), function (t) {
-      t.addEventListener('click', function () { switchTab(t.getAttribute('data-tab')); });
-    });
-
-    var btnCopy = elReport.querySelector('#btnCopy');
-    if (btnCopy) btnCopy.addEventListener('click', function () { copyText(reportText(rep)); btnCopy.textContent = 'Copied'; });
-
-    var btnDl = elReport.querySelector('#btnDownload');
-    if (btnDl) btnDl.addEventListener('click', function () { downloadText('ats-report.txt', reportText(rep)); });
-
-    var btnPrint = elReport.querySelector('#btnPrint');
-    if (btnPrint) btnPrint.addEventListener('click', function () { window.print(); });
-
-    var btnSingle = elReport.querySelector('#btnSingleSend');
-    if (btnSingle) btnSingle.addEventListener('click', function () {
-      var B = global.ATS_BULK;
-      if (!B || !B.sendSingle) { elHint.textContent = 'bulk.js is missing — cannot send email.'; return; }
-      var to = elReport.querySelector('#singleTo').value.trim();
-      var decision = elReport.querySelector('#singleDecision').value;
-      var name = guessResumeName(rep.text);
-      btnSingle.disabled = true;
-      var old = btnSingle.textContent;
-      btnSingle.textContent = 'Sending…';
-      B.sendSingle(decision, to, name, elJd.value).catch(function (err) {
-        elHint.textContent = (err && err.message) ? err.message : 'Could not send email.';
-      }).then(function () {
-        btnSingle.disabled = false;
-        btnSingle.textContent = old;
-      });
-    });
-  }
-
-  function reportText(rep) {
-    var L = [];
-    L.push('ATS RESUME CHECK');
-    L.push(new Date().toLocaleString());
-    if (rep.fileName) L.push('File: ' + rep.fileName);
-    L.push('');
-    L.push('SCORE: ' + rep.total + '/100  (grade ' + rep.grade + ')');
-    L.push(rep.verdict);
-    if (rep.shortlist) {
-      L.push('RECOMMENDATION: ' + rep.shortlist.label + ' — ' + rep.shortlist.summary);
-      L.push('  Must-have evidence: ' + rep.shortlist.mustHave.matched + '/' + rep.shortlist.mustHave.total
-        + ' · Nice-to-have: ' + rep.shortlist.niceToHave.matched + '/' + rep.shortlist.niceToHave.total);
-      rep.shortlist.reasons.slice(0, 5).forEach(function (r) { L.push('  - ' + r.text); });
-    }
-    L.push('');
-    rep.subs.forEach(function (s) { L.push('  ' + s.label + ': ' + s.value + '/' + s.max); });
-    L.push('');
-    L.push('STATS: ' + rep.stats.words + ' words · ' + (rep.stats.pages || '?') + ' pages · ' + Math.round(rep.keywords.coverage * 100) + '% keyword coverage');
-    L.push('');
-    L.push('MISSING KEYWORDS (' + rep.keywords.missing.length + '):');
-    L.push('  ' + rep.keywords.missing.map(function (k) { return k.term; }).join(', '));
-    L.push('');
-    L.push('MATCHED (' + rep.keywords.matched.length + '):');
-    L.push('  ' + rep.keywords.matched.map(function (k) { return k.term; }).join(', '));
-    L.push('');
-    L.push('SECTIONS & CONTENT:');
-    rep.structure.forEach(function (c) {
-      L.push('  [' + (c.ok ? 'x' : (c.level === 'warn' ? '~' : ' ')) + '] ' + c.label + ' — ' + c.why);
-    });
-    L.push('');
-    L.push('FORMAT / PARSER WARNINGS:');
-    rep.format.forEach(function (f) { L.push('  - ' + f.title + ': ' + f.detail); });
-    L.push('');
-    L.push('FIX LIST:');
-    rep.suggestions.forEach(function (f, i) { L.push('  ' + (i + 1) + '. ' + f.title + ' — ' + f.detail); });
-    L.push('');
-    L.push('Generated by ATS Resume Checker.');
-    return L.join('\n');
-  }
 
   function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -3320,10 +928,8 @@
     clearAiReview();
     elJd.value = ''; elResumeText.value = '';
     elJdCount.textContent = '0 words';
-    $('#btnClearFile').click();
-    state.report = null;
-    elReport.hidden = true; elEmpty.hidden = false;
-    elFileInfo.hidden = true;
+    state.file = null; state.extraction = null; state.fileName = '';
+    elFileInfo.hidden = true; elFileInput.value = '';
     refreshGate();
   });
 
@@ -3353,6 +959,16 @@
     }
   });
 
+  global.ATS_APP = {
+    esc: esc,
+    extractFile: extractFile,
+    renderAiReview: renderAiReview,
+    reportText: reportText,
+    guessEmail: guessEmail,
+    guessResumeName: guessResumeName
+  };
+
   refreshGate();
+  checkAiStatus(false);
 
 })(typeof window !== 'undefined' ? window : globalThis);

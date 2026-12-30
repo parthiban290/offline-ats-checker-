@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The Hiring Desk — ATS Resume Checker</title>
+<title>The Hiring Desk — AI Resume Screening</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23173e35'/%3E%3Cpath d='M8 23V9h2.7v5.3h10.6V9H24v14h-2.7v-6.1H10.7V23z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 </head>
@@ -13,7 +13,7 @@
   <div class="brand">
     <div class="brand-copy">
       <span class="brand-name">The Hiring Desk</span>
-      <span class="brand-sub">ATS resume checker · Talent review workspace</span>
+      <span class="brand-sub">AI resume screening · Talent review workspace</span>
     </div>
   </div>
   <div class="topbar-actions">
@@ -78,12 +78,11 @@
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>
         </svg>
       </span>
-      <h3>Your ATS report appears here</h3>
-      <p class="muted">Score, missing keywords, section checks, and parser warnings — scored the way Workday, Taleo and Greenhouse-style parsers read a file.</p>
+      <h3>Your AI resume analysis appears here</h3>
+      <p class="muted">An AI score, select/reject recommendation, matched and missing requirements, strengths, concerns, and suggested edits — based on the job description and the resume you provide.</p>
       <span class="empty-rule" aria-hidden="true"></span>
     </div>
     <div id="aiReview" hidden></div>
-    <div id="report" hidden></div>
   </section>
 
 </div>
@@ -96,14 +95,7 @@
       <div class="panel-head">
         <h2><span class="step">01</span> Job description</h2>
       </div>
-      <textarea id="bulkJd" spellcheck="false" placeholder="Paste the job posting — every resume in the ZIP is scored against this."></textarea>
-
-      <div class="threshold">
-        <div class="threshold-label"><span>Shortlist cut-off</span><span id="thVal">60</span></div>
-        <input type="range" id="threshold" min="20" max="90" step="5" value="60">
-        <div class="scale"><span>20 · lenient</span><span>90 · strict</span></div>
-      </div>
-      <p class="muted tiny" style="margin-top:2px">AI score and verdict drive the lanes when available; this cut-off applies to local or pending scores. Manual moves stay.</p>
+      <textarea id="bulkJd" spellcheck="false" placeholder="Paste the job posting — every resume in the ZIP is analyzed by AI against this."></textarea>
 
       <div class="panel-head mt">
         <h2><span class="step">02</span> Resumes zip</h2>
@@ -140,15 +132,12 @@
 
     <section class="panel">
       <div class="panel-head"><h2>Emails</h2></div>
-      <label class="note" style="display:block;margin-bottom:6px">
-        <input type="checkbox" id="moveAuto" checked> Move a candidate automatically when the cut-off changes
-      </label>
       <div style="display:grid;gap:8px;margin-top:10px">
         <button class="ghost" id="btnTemplates" type="button">Edit email templates</button>
         <button class="ghost" id="btnGenEmails" type="button" disabled>Build .eml files (ZIP)</button>
         <button class="ghost" id="btnSendSmtp" type="button" disabled>Send outcome emails</button>
         <p class="note" id="sendReason" style="margin:0">Screen resumes first, then this button turns on.</p>
-        <button class="ghost" id="btnExportCsv" type="button" disabled>Export shortlist CSV</button>
+        <button class="ghost" id="btnExportCsv" type="button" disabled>Download results CSV</button>
       </div>
       <div id="smtpStatus" class="note" style="margin-top:8px"></div>
     </section>
@@ -164,12 +153,19 @@
           <path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 8h20v4H2z"/><path d="M10 12h4"/>
         </svg>
       </span>
-      <h3>Shortlist and reject lanes appear here</h3>
-      <p class="muted">Every resume is scored against the job description, then sorted into Selected or Rejected. Drag a card — or use its button — to overrule the machine.</p>
+      <h3>AI screening lanes appear here</h3>
+      <p class="muted">Every resume is read in your browser and analyzed by AI against the job description. AI results land in Selected or Rejected; anything queued, running, or failed stays in Pending until it is analyzed.</p>
       <span class="empty-rule" aria-hidden="true"></span>
     </div>
 
     <div class="board" id="bulkBoard" hidden>
+      <div class="lane pending" data-lane="pending">
+        <div class="lane-head">
+          <h3><span class="lane-dot"></span>Pending</h3>
+          <span class="lane-count" id="countPending">0</span>
+        </div>
+        <div class="lane-body" id="lanePending" data-lane="pending"></div>
+      </div>
       <div class="lane select" data-lane="select">
         <div class="lane-head">
           <h3><span class="lane-dot"></span>Selected</h3>
@@ -190,7 +186,7 @@
 </div>
 
 <footer class="footer">
-  <span>Resume text is parsed in your browser · AI analysis sends only a redacted copy · PDF.js · Mammoth.js · fflate · No accounts, no cost</span>
+  <span>Resume text is parsed in your browser · AI analysis sends only a redacted copy · PDF.js · Mammoth.js · fflate · No accounts required</span>
 </footer>
 
 <div id="modalRoot"></div>
@@ -200,9 +196,6 @@
 <script src="vendor/pdf.worker.min.js"></script>
 <script src="vendor/mammoth.browser.min.js"></script>
 <script src="vendor/fflate.js"></script>
-<script src="vendor/compromise.min.js"></script>
-<script src="data/onet-skills.js"></script>
-<script src="samples.js"></script>
 <script src="privacy.js"></script>
 <script src="app.js"></script>
 <script src="bulk.js"></script>
