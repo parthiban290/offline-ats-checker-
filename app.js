@@ -384,74 +384,148 @@
       + '<p class="ai-error">' + esc(message || 'AI analysis failed.') + ' Click <strong>Analyze resume</strong> to try again.</p></div>';
   }
 
-  function aiBulletList(items, emptyText) {
-    if (!items || !items.length) return '<p class="muted small">' + esc(emptyText) + '</p>';
-    return '<ul class="ai-bullets">' + items.map(function (item) {
-      var text = (item && typeof item === 'object') ? (item.text || item.point || item.detail || '') : item;
-      return '<li>' + esc(text) + '</li>';
-    }).join('') + '</ul>';
+  function aiItemText(item) {
+    if (item && typeof item === 'object') return String(item.text || item.point || item.detail || '');
+    return String(item === undefined || item === null ? '' : item);
+  }
+
+  function aiScoreColor(score) {
+    if (score === null) return '#9aa7a0';
+    return score >= 80 ? 'var(--ok)' : score >= 60 ? 'var(--warn)' : 'var(--bad)';
+  }
+
+  function aiGrade(score) {
+    if (score === null) return '';
+    return score >= 90 ? 'A' : score >= 80 ? 'B+' : score >= 70 ? 'B' : score >= 60 ? 'C' : score >= 45 ? 'D' : 'F';
+  }
+
+  function aiHeadline(score, decision) {
+    if (decision === 'select') return (score !== null && score >= 80) ? 'Strong match' : 'AI recommends selection';
+    if (decision === 'reject') return (score !== null && score < 60) ? 'High risk of rejection' : 'AI recommends rejection';
+    if (score === null) return 'AI analysis';
+    return score >= 80 ? 'Strong match' : score >= 60 ? 'Needs a pass' : 'High risk of rejection';
+  }
+
+  function ringHtml(score) {
+    if (score === null) {
+      return '<div class="ring"><div class="ring-text"><div><div class="ring-score">—</div><div class="ring-sub">No score</div></div></div></div>';
+    }
+    var r = 52, c = 2 * Math.PI * r;
+    var off = c * (1 - score / 100);
+    return '<div class="ring">'
+      + '<svg width="116" height="116" viewBox="0 0 120 120" aria-hidden="true">'
+      + '<circle class="ring-track" cx="60" cy="60" r="' + r + '" fill="none" stroke-width="9"/>'
+      + '<circle class="ring-fill" cx="60" cy="60" r="' + r + '" fill="none" stroke-width="9" stroke="' + aiScoreColor(score) + '" '
+      + 'stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + off.toFixed(1) + '" data-target="' + off.toFixed(1) + '" '
+      + 'style="--ring-from:' + c.toFixed(1) + ';--ring-to:' + off.toFixed(1) + '"/>'
+      + '</svg>'
+      + '<div class="ring-text"><div><div class="ring-score">' + score + '</div><div class="ring-sub">/ 100</div></div></div>'
+      + '</div>';
+  }
+
+  function aiRequirementPane(items, kind) {
+    var isMatch = kind === 'match';
+    var empty = isMatch ? 'No matched requirements returned.' : 'No missing requirements returned.';
+    var html = '<div class="block"><h4>' + (isMatch ? 'Matched requirements' : 'Missing requirements') + ' <span class="rule"></span>' + items.length + '</h4>';
+    if (!items.length) return html + '<p class="muted small">' + empty + '</p></div>';
+    html += '<div class="issues">' + items.map(function (m) {
+      var item = (m && typeof m === 'object') ? m : {};
+      var title = item.requirement || (isMatch ? 'Matched requirement' : 'Missing requirement');
+      var detail = isMatch ? item.evidence : item.why;
+      return '<div class="issue ' + (isMatch ? 'good' : 'high') + '"><span class="dot"></span><div><h5>' + esc(title) + '</h5>'
+        + (detail ? '<p>' + esc(detail) + '</p>' : '') + '</div></div>';
+    }).join('') + '</div></div>';
+    return html;
   }
 
   function renderAiReview(data) {
     var r = normalizeAiData(data);
-    var hasDecision = r.score !== null || r.decision;
     var meta = [];
     if (r.model) meta.push('Model: ' + r.model);
     if (r.routedVia) meta.push('Routed via: ' + r.routedVia);
-    var html = '<div class="ai-review" data-ai-review="1" data-ai-decision="' + esc(r.decision) + '">'
-      + '<div class="ai-review-head"><div><span class="ai-badge">AI analysis result</span><h3>' + (hasDecision ? 'AI match score &amp; decision' : 'AI analysis') + '</h3></div>'
-      + '<span class="muted tiny">' + esc(meta.join(' · ') || 'AI-generated result') + '</span></div>';
-    if (hasDecision) {
-      html += '<div class="ai-decision ' + (r.decision || 'neutral') + '">';
-      if (r.score !== null) {
-        html += '<div class="ai-score-box"><span class="ai-score-label">AI score</span>'
-          + '<span class="ai-score-num">' + r.score + '</span><span class="ai-score-den">/ 100</span></div>';
-      }
-      if (r.decision) {
-        html += '<div class="ai-verdict-box"><span class="ai-verdict-badge">' + (r.decision === 'select' ? 'SELECT' : 'REJECT') + '</span>'
-          + '<span class="ai-verdict-text">' + (r.decision === 'select'
-            ? 'AI recommends selecting this candidate for the role.'
-            : 'AI recommends rejecting this candidate for the role.') + '</span></div>';
-      }
-      html += '</div>';
-    }
-    if (r.summary) html += '<p class="ai-review-summary">' + esc(r.summary) + '</p>';
+    var chipLabel = r.decision ? ('AI DECISION: ' + r.decision.toUpperCase()) : 'AI ANALYSIS';
+    var grade = aiGrade(r.score);
+    if (grade) chipLabel += ' · GRADE ' + grade;
+    var chipStyle = r.decision === 'select'
+      ? 'background:var(--ok-soft);color:var(--ok)'
+      : r.decision === 'reject'
+        ? 'background:var(--bad-soft);color:var(--bad)'
+        : 'background:#edf1ee;color:#405148';
 
-    html += '<div class="ai-review-grid"><div class="ai-col"><h4>Matched requirements <span class="rule"></span>' + r.matched.length + '</h4>';
-    if (r.matched.length) {
-      html += r.matched.map(function (m) {
-        return '<div class="ai-item match"><h5>' + esc(m.requirement || 'Matched requirement') + '</h5>'
-          + (m.evidence ? '<p>' + esc(m.evidence) + '</p>' : '') + '</div>';
-      }).join('');
-    } else {
-      html += '<p class="muted small">No matched requirements returned.</p>';
-    }
-    html += '</div><div class="ai-col"><h4>Missing requirements <span class="rule"></span>' + r.missing.length + '</h4>';
-    if (r.missing.length) {
-      html += r.missing.map(function (m) {
-        return '<div class="ai-item gap"><h5>' + esc(m.requirement || 'Missing requirement') + '</h5>'
-          + (m.why ? '<p>' + esc(m.why) + '</p>' : '') + '</div>';
-      }).join('');
-    } else {
-      html += '<p class="muted small">No missing requirements returned.</p>';
+    var html = '<div class="ai-review" data-ai-review="1" data-ai-decision="' + esc(r.decision) + '">';
+    html += '<div class="score-head">' + ringHtml(r.score) + '<div class="score-meta">'
+      + '<span class="grade-chip" style="' + chipStyle + '">' + esc(chipLabel) + '</span>'
+      + '<h2>' + esc(aiHeadline(r.score, r.decision)) + '</h2>'
+      + '<p class="verdict">' + esc(r.summary || 'No summary returned.') + '</p>'
+      + '<p class="conf-note high">' + esc(meta.join(' · ') || 'AI-generated result') + ' · Only a redacted copy of the JD and resume was sent.</p>';
+
+    var reqTotal = r.matched.length + r.missing.length;
+    if (reqTotal) {
+      var matchPct = (r.matched.length / reqTotal) * 100;
+      var missPct = (r.missing.length / reqTotal) * 100;
+      html += '<div class="subscores">'
+        + '<div class="sub"><span class="sub-label">AI matched requirements</span>'
+        + '<span class="sub-track"><span class="sub-fill" style="width:' + matchPct.toFixed(1) + '%;background:var(--ok)"></span></span>'
+        + '<span class="sub-val">' + r.matched.length + ' / ' + reqTotal + '</span></div>'
+        + '<div class="sub"><span class="sub-label">AI missing requirements</span>'
+        + '<span class="sub-track"><span class="sub-fill" style="width:' + missPct.toFixed(1) + '%;background:var(--bad)"></span></span>'
+        + '<span class="sub-val">' + r.missing.length + ' / ' + reqTotal + '</span></div>'
+        + '</div>';
     }
     html += '</div></div>';
 
-    html += '<div class="ai-review-grid" style="margin-top:12px"><div class="ai-col"><h4>Strengths <span class="rule"></span></h4>'
-      + aiBulletList(r.strengths, 'No strengths returned.') + '</div>'
-      + '<div class="ai-col"><h4>Concerns <span class="rule"></span></h4>'
-      + aiBulletList(r.concerns, 'No concerns returned.') + '</div></div>';
+    html += '<div class="kpi">'
+      + '<div><b>' + (r.score !== null ? r.score : '—') + '</b><span>AI match score</span></div>'
+      + '<div><b>' + r.matched.length + '</b><span>Matched requirements</span></div>'
+      + '<div><b>' + r.missing.length + '</b><span>Missing requirements</span></div>'
+      + '<div><b>' + r.strengths.length + '</b><span>Strengths</span></div>'
+      + '<div><b>' + r.concerns.length + '</b><span>Concerns</span></div>'
+      + '<div><b>' + r.edits.length + '</b><span>Suggested edits</span></div>'
+      + '</div>';
 
-    html += '<div class="ai-col" style="margin-top:12px"><h4>Suggested edits <span class="rule"></span>' + r.edits.length + '</h4>';
+    html += '<div class="tabs" role="tablist" aria-label="AI analysis details">'
+      + '<button class="tab active" type="button" data-tab="matched" role="tab" aria-selected="true">Matched<span class="count">' + r.matched.length + '</span></button>'
+      + '<button class="tab" type="button" data-tab="missing" role="tab" aria-selected="false">Missing<span class="count">' + r.missing.length + '</span></button>'
+      + '<button class="tab" type="button" data-tab="strengths" role="tab" aria-selected="false">Strengths<span class="count">' + r.strengths.length + '</span></button>'
+      + '<button class="tab" type="button" data-tab="concerns" role="tab" aria-selected="false">Concerns<span class="count">' + r.concerns.length + '</span></button>'
+      + '<button class="tab" type="button" data-tab="suggestions" role="tab" aria-selected="false">Fix list<span class="count">' + r.edits.length + '</span></button>'
+      + '</div>';
+
+    html += '<div class="tabpane" data-pane="matched" role="tabpanel">' + aiRequirementPane(r.matched, 'match') + '</div>';
+    html += '<div class="tabpane" data-pane="missing" role="tabpanel" hidden>' + aiRequirementPane(r.missing, 'missing') + '</div>';
+
+    html += '<div class="tabpane" data-pane="strengths" role="tabpanel" hidden><div class="block"><h4>Strengths <span class="rule"></span>' + r.strengths.length + '</h4>';
+    if (r.strengths.length) {
+      html += '<div class="checks">' + r.strengths.map(function (s) {
+        return '<div class="check"><span class="mark yes">✓</span><span>' + esc(aiItemText(s) || 'Strength') + '</span></div>';
+      }).join('') + '</div>';
+    } else {
+      html += '<p class="muted small">No strengths returned.</p>';
+    }
+    html += '</div></div>';
+
+    html += '<div class="tabpane" data-pane="concerns" role="tabpanel" hidden><div class="block"><h4>Concerns <span class="rule"></span>' + r.concerns.length + '</h4>';
+    if (r.concerns.length) {
+      html += '<div class="issues">' + r.concerns.map(function (c) {
+        return '<div class="issue med"><span class="dot"></span><div><h5>' + esc(aiItemText(c) || 'Concern') + '</h5></div></div>';
+      }).join('') + '</div>';
+    } else {
+      html += '<p class="muted small">No concerns returned.</p>';
+    }
+    html += '</div></div>';
+
+    html += '<div class="tabpane" data-pane="suggestions" role="tabpanel" hidden><div class="block"><h4>Suggested edits <span class="rule"></span>' + r.edits.length + '</h4>';
     if (r.edits.length) {
       html += '<div class="issues">' + r.edits.map(function (e) {
-        return '<div class="issue low"><span class="dot"></span><div><h5>' + esc(e.issue || 'Suggested edit') + '</h5>'
-          + (e.suggestion ? '<p>' + esc(e.suggestion) + '</p>' : '') + '</div></div>';
+        var edit = (e && typeof e === 'object') ? e : {};
+        return '<div class="issue low"><span class="dot"></span><div><h5>' + esc(edit.issue || 'Suggested edit') + '</h5>'
+          + (edit.suggestion ? '<p>' + esc(edit.suggestion) + '</p>' : '') + '</div></div>';
       }).join('') + '</div>';
     } else {
       html += '<p class="muted small">No suggested edits returned.</p>';
     }
-    html += '</div>';
+    html += '</div></div>';
+
     html += '<p class="ai-review-foot">AI-generated scoring and recommendations can be wrong — verify every claim and quoted evidence before making a hiring decision. Only a redacted copy of the JD and resume was sent.</p></div>';
     return html;
   }
@@ -943,6 +1017,23 @@
     if (name === 'bulk' && global.ATS_BULK && global.ATS_BULK.onShow) global.ATS_BULK.onShow();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  // Delegated so AI result tabs work in the single view and in bulk detail modals.
+  document.addEventListener('click', function (e) {
+    var tab = e.target && e.target.closest ? e.target.closest('.ai-review .tab') : null;
+    if (!tab) return;
+    var review = tab.closest('.ai-review');
+    var name = tab.getAttribute('data-tab');
+    if (!review || !name) return;
+    Array.prototype.forEach.call(review.querySelectorAll('.tab'), function (b) {
+      var active = b === tab;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    Array.prototype.forEach.call(review.querySelectorAll('.tabpane'), function (p) {
+      p.hidden = p.getAttribute('data-pane') !== name;
+    });
+  });
   Array.prototype.forEach.call(document.querySelectorAll('.vtab'), function (b) {
     b.addEventListener('click', function () { showView(b.getAttribute('data-view')); });
   });

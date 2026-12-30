@@ -136,6 +136,20 @@ test('renderAiReview renders the complete AI result', () => {
   assert.ok(html.includes('Add report volume and time saved.'));
   assert.ok(html.includes('test-model'));
   assert.ok(html.includes('provider/model'));
+  assert.ok(html.includes('class="score-head"'));
+  assert.ok(html.includes('class="ring"'));
+  assert.ok(html.includes('class="kpi"'));
+  assert.ok(html.includes('AI DECISION: SELECT'));
+  assert.ok(html.includes('AI matched requirements'));
+  assert.ok(html.includes('data-tab="matched"'));
+  assert.ok(html.includes('data-tab="missing"'));
+  assert.ok(html.includes('data-tab="strengths"'));
+  assert.ok(html.includes('data-tab="concerns"'));
+  assert.ok(html.includes('data-tab="suggestions"'));
+  assert.ok(html.includes('data-pane="matched"'));
+  assert.ok(html.includes('data-pane="missing" role="tabpanel" hidden'));
+  assert.ok(!html.includes('Keyword coverage'));
+  assert.ok(!html.includes('What the ATS sees'));
 });
 
 test('renderAiReview escapes untrusted AI text and clamps scores', () => {
