@@ -1177,6 +1177,29 @@
         ? 'Decent match. Fix the missing keywords and experience gaps below and you are in the shortlist range.'
         : 'Weak match. Fix the high-priority gaps below first, then re-run.';
 
+    /* ---- shortlist decision (Selected / Rejected) ---- */
+    var shortlistThreshold = 70;
+    var shortlistReasons = [];
+    var shortlisted = true;
+    if (total < shortlistThreshold) {
+      shortlisted = false;
+      shortlistReasons.push('Overall score ' + total + ' is below the ' + shortlistThreshold + ' shortlist cut-off.');
+    }
+    if (requiredMissing.length > 0) {
+      shortlisted = false;
+      shortlistReasons.push('Missing required skill' + (requiredMissing.length > 1 ? 's' : '') + ': ' + requiredMissing.slice(0, 6).map(function (k) { return k.term; }).join(', ') + (requiredMissing.length > 6 ? '…' : '') + '.');
+    }
+    if (experience.requiredMin > 0 && !experience.yearsOk) {
+      shortlisted = false;
+      shortlistReasons.push('Experience ' + experience.foundYears + ' year(s) — JD requires ' + experience.requiredMin + '+ year(s).');
+    }
+    if (!experience.levelOk && experience.requiredMin > 0) {
+      shortlistReasons.push('Seniority gap — JD asks for ' + experience.jdLevel + ', resume reads as ' + experience.resumeLevel + '.');
+    }
+    if (rep && rep.keywords && rep.keywords.requirementCoverage != null && rep.keywords.requirementCoverage < 0.5 && requiredMissing.length > 0) {
+      shortlistReasons.push('Semantic match covers fewer than half of the JD requirements.');
+    }
+
     /* ---- suggestions ---- */
     var suggestions = [];
     if (requiredMissing.length) {
@@ -1242,6 +1265,11 @@
       grade: grade,
       verdict: verdict,
       verdictTone: verdictTone,
+      shortlist: {
+        shortlisted: shortlisted,
+        threshold: shortlistThreshold,
+        reasons: shortlistReasons
+      },
       confidence: { level: parseConfidence, note: confidenceNote },
       subs: [
         { key: 'keywords', label: 'Keyword match', value: Math.round(keywordScore), max: 40,
@@ -1261,7 +1289,9 @@
         similarity: similarity,
         projectedTotal: projectedTotal,
         projectedGain: projectedGain,
-        totalTerms: jdKeywords.length
+        totalTerms: jdKeywords.length,
+        requirementMatches: undefined,
+        requirementCoverage: undefined
       },
       experience: experience,
       structure: structure,
@@ -1279,7 +1309,8 @@
         linkedin: linkedin,
         jdWords: words(jdText).length,
         similarity: Math.round(similarity * 100),
-        kind: meta.kind || 'text'
+        kind: meta.kind || 'text',
+        sections: sections
       },
       text: resumeText
     };
@@ -1611,12 +1642,84 @@
     refreshGate();
   });
 
-  // Optional AI adapter hook: if the page defines window.ATS_AI with an
-  // embed(text) -> number[] Promise (e.g. transformers.js MiniLM) it upgrades
-  // the JD-relevance metric; if not, the offline TF-IDF value stands.
+  // Cosine similarity between two embedding vectors.
+  function cosineSimilarity(a, b) {
+    var dot = 0, na = 0, nb = 0;
+    for (var i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+    if (!na || !nb) return 0;
+    return dot / (Math.sqrt(na) * Math.sqrt(nb));
+  }
+
+  // Pull requirement phrases from the JD using the existing keyword extractor.
+  function extractRequirements(jdText) {
+    var jdKeywords = extractJdKeywords(jdText);
+    var out = [];
+    for (var i = 0; i < jdKeywords.length; i++) {
+      var kw = jdKeywords[i];
+      out.push({ term: kw.term, req: kw.req || 'required', weight: kw.weight || 1 });
+    }
+    return out;
+  }
+
+  // Semantic requirement matching: embed each JD requirement and each resume
+  // section, then match every requirement to its best resume section.
+  // Returns null if the AI adapter is not available.
+  async function semanticRequirementMatch(ai, jdText, resumeText, sections) {
+    var requirements = extractRequirements(jdText);
+    if (!requirements.length || !ai || typeof ai.embed !== 'function') return null;
+
+    var resumeSections = [];
+    if (sections.summary) resumeSections.push({ label: 'Summary', text: sections.summary.text });
+    if (sections.skills) resumeSections.push({ label: 'Skills', text: sections.skills.text });
+    if (sections.experience) resumeSections.push({ label: 'Experience', text: sections.experience.text });
+    if (sections.education) resumeSections.push({ label: 'Education', text: sections.education.text });
+    if (!resumeSections.length) resumeSections.push({ label: 'Full Resume', text: resumeText });
+
+    var sectionEmbeddings = await Promise.all(resumeSections.map(function (sec) {
+      return ai.embed(sec.text).then(function (vec) { return { label: sec.label, vec: vec }; });
+    }));
+    var reqEmbeddings = await Promise.all(requirements.map(function (req) {
+      return ai.embed(req.term).then(function (vec) { return { term: req.term, req: req.req, weight: req.weight, vec: vec }; });
+    }));
+
+    var results = [];
+    for (var r = 0; r < reqEmbeddings.length; r++) {
+      var req = reqEmbeddings[r];
+      var bestScore = 0, bestSection = '';
+      for (var s = 0; s < sectionEmbeddings.length; s++) {
+        var sim = cosineSimilarity(req.vec, sectionEmbeddings[s].vec);
+        if (sim > bestScore) { bestScore = sim; bestSection = sectionEmbeddings[s].label; }
+      }
+      results.push({
+        term: req.term, req: req.req, weight: req.weight,
+        score: bestScore, section: bestSection, matched: bestScore >= 0.55
+      });
+    }
+    return results;
+  }
+
+  // Optional AI adapter hook: waits for window.ATS_AI.embed (MiniLM module may
+  // load after app.js), then computes JD↔resume similarity AND requirement-level
+  // semantic matching for true JD understanding.
   function maybeUpgradeSimilarity(rep, jdText, resumeText) {
     var ai = global.ATS_AI;
-    if (!ai || typeof ai.embed !== 'function') return;
+    if (!ai || typeof ai.embed !== 'function') {
+      // Retry for up to 30 s while the MiniLM module loads.
+      var retries = 0, timer = null;
+      timer = setInterval(function () {
+        ai = global.ATS_AI;
+        retries++;
+        if ((ai && typeof ai.embed === 'function') || retries >= 60) {
+          clearInterval(timer);
+          if (ai && typeof ai.embed === 'function') doSemanticUpgrade(rep, jdText, resumeText, ai);
+        }
+      }, 500);
+      return;
+    }
+    doSemanticUpgrade(rep, jdText, resumeText, ai);
+  }
+
+  function doSemanticUpgrade(rep, jdText, resumeText, ai) {
     Promise.resolve().then(function () {
       return Promise.all([ai.embed(jdText), ai.embed(resumeText)]);
     }).then(function (vecs) {
@@ -1628,13 +1731,36 @@
       var sim = Math.max(0, Math.min(1, dot / (Math.sqrt(na) * Math.sqrt(nb))));
       rep.stats.similarity = Math.round(sim * 100);
       rep.keywords.similarity = sim;
-      var nodes = elReport.querySelectorAll('.kpi div');
-      for (var n = 0; n < nodes.length; n++) {
-        if (/JD relevance/i.test(nodes[n].textContent)) {
-          var bEl = nodes[n].querySelector('b');
-          if (bEl) bEl.textContent = rep.stats.similarity + '%';
+      rep.keywords.semanticMatch = sim;
+
+      // Requirement-level semantic matching (true JD understanding)
+      semanticRequirementMatch(ai, jdText, resumeText, rep.sections || {}).then(function (reqResults) {
+        if (!reqResults) return;
+        rep.keywords.requirementMatches = reqResults;
+        var metReqs = reqResults.filter(function (r) { return r.matched; }).length;
+        var totalReqs = reqResults.length;
+        rep.keywords.requirementCoverage = totalReqs > 0 ? metReqs / totalReqs : 0;
+
+        // Semantic boost: if MiniLM says JD and resume are semantically close
+        // but keyword coverage is weak, the candidate likely has equivalent
+        // skills described differently. Boost keyword score accordingly.
+        if (sim > 0.70 && rep.keywords.coverage < 0.50) {
+          var boost = Math.round((sim - 0.50) * 20); // up to ~10 pts
+          rep.subs[0].value = Math.min(40, rep.subs[0].value + boost);
+          rep.subs[0].why += ' + semantic-match boost';
+          rep.total = Math.min(100, rep.total + boost);
+          rep.grade = rep.total >= 90 ? 'A' : rep.total >= 80 ? 'B+' : rep.total >= 70 ? 'B' : rep.total >= 60 ? 'C' : rep.total >= 45 ? 'D' : 'F';
         }
-      }
+
+        // Update JD relevance KPI in the DOM if already rendered.
+        var nodes = elReport.querySelectorAll('.kpi div');
+        for (var n = 0; n < nodes.length; n++) {
+          if (/JD relevance/i.test(nodes[n].textContent)) {
+            var bEl = nodes[n].querySelector('b');
+            if (bEl) bEl.textContent = rep.stats.similarity + '%';
+          }
+        }
+      }).catch(function () { /* keep existing values */ });
     }).catch(function () { /* keep the offline TF-IDF value */ });
   }
 
