@@ -1,0 +1,291 @@
+/* Client contract + helper checks for the AI-only workspace.
+   Run: node test/client.test.js */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const root = path.join(__dirname, '..');
+const A = require(path.join(root, 'app.js'));
+
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+  } catch (err) {
+    failed++;
+    console.error('FAIL: ' + name + '\n  ' + (err && err.stack ? err.stack.split('\n').slice(0, 3).join('\n  ') : err));
+  }
+}
+
+function read(rel) {
+  return fs.readFileSync(path.join(root, rel), 'utf8');
+}
+
+function sample(overrides) {
+  const review = Object.assign({
+    score: 84,
+    decision: 'select',
+    summary: 'Strong finance analyst match.',
+    matched_requirements: [{ requirement: 'Advanced Excel', evidence: 'Built monthly variance models.' }],
+    missing_requirements: [{ requirement: 'SQL', why: 'No SQL experience is shown.' }],
+    strengths: ['Owns month-end close'],
+    concerns: ['Limited SQL exposure'],
+    suggested_edits: [{ issue: 'Quantify reporting work', suggestion: 'Add report volume and time saved.' }]
+  }, overrides || {});
+  return { review: review, model: 'test-model', routedVia: 'provider/model' };
+}
+
+/* ---------- exports ---------- */
+
+test('app.js exports the expected pure helpers', () => {
+  ['cleanExtractedText', 'stripPageArtifacts', 'columnSplitX', 'itemsToText', 'groupLines', 'lineToText',
+    'isHeading', 'guessResumeName', 'guessEmail', 'esc', 'renderAiReview', 'renderSingleTools', 'reportText']
+    .forEach((k) => assert.strictEqual(typeof A[k], 'function', k));
+});
+
+/* ---------- candidate helpers ---------- */
+
+test('esc escapes HTML metacharacters', () => {
+  assert.strictEqual(A.esc('<b>"x" & \'y\'</b>'), '&lt;b&gt;&quot;x&quot; &amp; \'y\'&lt;/b&gt;');
+  assert.strictEqual(A.esc(null), '');
+});
+
+test('guessEmail finds an email or returns empty', () => {
+  assert.strictEqual(A.guessEmail('Reach me at Priya.Ramesh+hr@example.co.in today'), 'Priya.Ramesh+hr@example.co.in');
+  assert.strictEqual(A.guessEmail('no email here'), '');
+});
+
+test('guessResumeName reads a name line and skips contact/headings', () => {
+  assert.strictEqual(A.guessResumeName('priya.ramesh@example.com\nPriya Ramesh\nAnalyst'), 'Priya Ramesh');
+  assert.strictEqual(A.guessResumeName('RESUME\nProfile\nJane Doe'), 'Jane Doe');
+  assert.strictEqual(A.guessResumeName(''), 'Candidate');
+});
+
+/* ---------- extraction helpers ---------- */
+
+test('cleanExtractedText normalises punctuation, bullets and split hyphenation', () => {
+  const out = A.cleanExtractedText('manage-\nment\u00a0\u201cquoted\u201d\r\n\u25CF first item\r\n\r\n\r\nnext');
+  assert.ok(out.includes('management'), out);
+  assert.ok(out.includes('"quoted"'), out);
+  assert.ok(out.includes('- first item'), out);
+  assert.ok(!out.includes('\r'), out);
+  assert.ok(!out.includes('\n\n\n'), out);
+});
+
+test('stripPageArtifacts removes page numbers and repeated running headers', () => {
+  const out = A.stripPageArtifacts([
+    'resume - priya\nPage 1\nExperience A\nEducation A',
+    'resume - priya\nPage 2\nExperience B\nEducation B'
+  ]);
+  assert.strictEqual(out.length, 2);
+  assert.ok(!out.join('\n').includes('Page 1'));
+  assert.ok(!out.join('\n').includes('Page 2'));
+  assert.ok(out[0].includes('Experience A'));
+  assert.ok(out[1].includes('Experience B'));
+});
+
+test('isHeading recognises plain section/title lines', () => {
+  assert.strictEqual(A.isHeading('WORK EXPERIENCE'), true);
+  assert.strictEqual(A.isHeading('Skills'), true);
+  assert.strictEqual(A.isHeading('a lower-case sentence with too many words in it'), false);
+});
+
+test('groupLines and lineToText join positioned items in reading order', () => {
+  const items = [
+    { str: 'World', transform: [1, 0, 0, 10, 62, 100], width: 24 },
+    { str: 'Hello', transform: [1, 0, 0, 10, 10, 100], width: 24 },
+    { str: 'Second', transform: [1, 0, 0, 10, 10, 80], width: 30 }
+  ];
+  const lines = A.groupLines(items);
+  assert.strictEqual(lines.length, 2);
+  assert.strictEqual(A.lineToText(lines[0]), 'Hello World');
+  assert.strictEqual(A.itemsToText(items), 'Hello World\nSecond');
+});
+
+test('itemsToText reads a two-column layout column-by-column', () => {
+  const items = [];
+  for (let i = 0; i < 10; i++) {
+    items.push({ str: 'Left' + i, transform: [1, 0, 0, 10, 10, 300 - i * 16], width: 30 });
+    items.push({ str: 'Right' + i, transform: [1, 0, 0, 10, 220, 300 - i * 16], width: 34 });
+  }
+  assert.ok(A.columnSplitX(items) !== null);
+  const out = A.itemsToText(items);
+  assert.ok(out.indexOf('Left9') < out.indexOf('Right9'), out);
+});
+
+/* ---------- AI rendering ---------- */
+
+test('renderAiReview renders the complete AI result', () => {
+  const html = A.renderAiReview(sample());
+  assert.ok(html.includes('data-ai-decision="select"'));
+  assert.ok(html.includes('>84<'));
+  assert.ok(html.includes('SELECT'));
+  assert.ok(html.includes('Strong finance analyst match.'));
+  assert.ok(html.includes('Advanced Excel'));
+  assert.ok(html.includes('Built monthly variance models.'));
+  assert.ok(html.includes('SQL'));
+  assert.ok(html.includes('No SQL experience is shown.'));
+  assert.ok(html.includes('Owns month-end close'));
+  assert.ok(html.includes('Limited SQL exposure'));
+  assert.ok(html.includes('Quantify reporting work'));
+  assert.ok(html.includes('Add report volume and time saved.'));
+  assert.ok(html.includes('test-model'));
+  assert.ok(html.includes('provider/model'));
+});
+
+test('renderAiReview escapes untrusted AI text and clamps scores', () => {
+  const html = A.renderAiReview(sample({
+    score: 250,
+    decision: 'reject',
+    summary: '<img src=x onerror=alert(1)>',
+    matched_requirements: [{ requirement: '<script>x</script>', evidence: 'a & b' }],
+    missing_requirements: [],
+    strengths: [],
+    concerns: [],
+    suggested_edits: []
+  }));
+  assert.ok(html.includes('>100<'), 'score clamps to 100');
+  assert.ok(html.includes('REJECT'));
+  assert.ok(!html.includes('<img src=x'));
+  assert.ok(!html.includes('<script>x</script>'));
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(html.includes('a &amp; b'));
+  assert.ok(html.includes('No missing requirements returned.'));
+});
+
+test('renderAiReview handles a wrapper with no review safely', () => {
+  const html = A.renderAiReview(null);
+  assert.ok(html.includes('data-ai-review="1"'));
+  assert.ok(html.includes('No strengths returned.'));
+  assert.ok(!html.includes('undefined'));
+});
+
+test('reportText includes all AI sections and no local ATS sections', () => {
+  const txt = A.reportText(sample(), { fileName: 'priya.docx' });
+  assert.ok(txt.includes('AI RESUME ANALYSIS'));
+  assert.ok(txt.includes('File: priya.docx'));
+  assert.ok(txt.includes('SCORE: 84/100'));
+  assert.ok(txt.includes('DECISION: SELECT'));
+  assert.ok(txt.includes('MATCHED REQUIREMENTS (1):'));
+  assert.ok(txt.includes('MISSING REQUIREMENTS (1):'));
+  assert.ok(txt.includes('STRENGTHS (1):'));
+  assert.ok(txt.includes('CONCERNS (1):'));
+  assert.ok(txt.includes('SUGGESTED EDITS (1):'));
+  assert.ok(txt.includes('Advanced Excel — Built monthly variance models.'));
+  assert.ok(!/human review required/i.test(txt));
+  assert.ok(!/requirement coverage/i.test(txt));
+  assert.ok(!/local ats/i.test(txt));
+});
+
+test('renderSingleTools renders email + outcome controls from the AI decision', () => {
+  const html = A.renderSingleTools(sample({ decision: 'reject' }), {
+    resumeText: 'Priya Ramesh\npriya@example.com\nAnalyst',
+    fileName: 'priya.txt'
+  });
+  assert.ok(html.includes('id="singleTo"'));
+  assert.ok(html.includes('value="priya@example.com"'));
+  assert.ok(html.includes('id="singleDecision"'));
+  assert.ok(/<option value="reject" selected>Rejected<\/option>/.test(html));
+  assert.ok(html.includes('id="btnSingleSend"'));
+  assert.ok(html.includes('id="btnCopy"'));
+  assert.ok(html.includes('id="btnDownload"'));
+  assert.ok(html.includes('id="btnPrint"'));
+  assert.ok(!/requirement coverage/i.test(html));
+  assert.ok(!/human review required/i.test(html));
+});
+
+/* ---------- source-level contracts ---------- */
+
+const appSrc = read('app.js');
+const bulkSrc = read('bulk.js');
+const htmlSrc = read('index.html');
+const cssSrc = read('app.css');
+
+test('app.js is AI-only and exposes the browser bridge', () => {
+  assert.ok(appSrc.includes('global.ATS_APP'));
+  assert.ok(appSrc.includes("fetch('/api/analyze'"));
+  assert.ok(appSrc.includes("fetch('/api/status'"));
+  assert.ok(appSrc.includes('renderAiError'));
+  assert.ok(appSrc.includes('JD_MIN = 20, JD_MAX = 12000, RESUME_MIN = 40, RESUME_MAX = 16000'));
+  assert.ok(!/ATS_ENGINE/.test(appSrc));
+  assert.ok(!/Human review required/i.test(appSrc));
+  assert.ok(!/Requirement coverage/i.test(appSrc));
+  assert.ok(!/compromise|onet-skills|samples\.js/.test(appSrc));
+});
+
+test('bulk.js uses AI results only and implements the pending lane + retries', () => {
+  assert.ok(bulkSrc.includes('global.ATS_BULK'));
+  assert.ok(bulkSrc.includes('AI_FATAL_CODES'));
+  assert.ok(bulkSrc.includes('AI_STOPPED'));
+  assert.ok(bulkSrc.includes('RESUME_LIMIT'));
+  assert.ok(bulkSrc.includes('AI_CONCURRENCY = 3'));
+  assert.ok(bulkSrc.includes('AI_REQUEST_TIMEOUT_MS = 65000'));
+  assert.ok(bulkSrc.includes('E.renderAiReview'));
+  assert.ok(bulkSrc.includes("'ai_status', 'ai_score', 'ai_grade', 'ai_decision', 'manual_override'"));
+  assert.ok(bulkSrc.includes('function sendSingle(decision, to, name, jdText, ai)'));
+  assert.ok(bulkSrc.includes('candidate.ai = { status: \'done\', score: ai.review.score, decision: decision }'));
+  assert.ok(!/ATS_ENGINE|localScore|moveAuto|\bthreshold\b/.test(bulkSrc));
+});
+
+test('index.html has no local report/threshold/removed assets and has three lanes', () => {
+  assert.ok(!/id="report"/.test(htmlSrc));
+  assert.ok(!/compromise|onet-skills|samples\.js/.test(htmlSrc));
+  assert.ok(!/threshold|moveAuto/i.test(htmlSrc));
+  assert.ok(htmlSrc.includes('id="lanePending"'));
+  assert.ok(htmlSrc.includes('id="laneSelect"'));
+  assert.ok(htmlSrc.includes('id="laneReject"'));
+  assert.strictEqual((htmlSrc.match(/class="lane-body"/g) || []).length, 3);
+  assert.ok(htmlSrc.includes('class="bulk-ai-actions"'));
+  assert.ok(htmlSrc.includes('id="btnStopAi"'));
+  assert.ok(htmlSrc.includes('id="btnRetryAi"'));
+  assert.ok(htmlSrc.includes('id="btnExportCsv"'));
+  assert.ok(htmlSrc.includes('The Hiring Desk — AI Resume Screening'));
+  assert.ok(htmlSrc.indexOf('privacy.js') < htmlSrc.indexOf('app.js'));
+  assert.ok(htmlSrc.indexOf('app.js') < htmlSrc.indexOf('bulk.js'));
+});
+
+test('app.css styles the three-column board and AI single tools', () => {
+  assert.ok(cssSrc.includes('.lane.pending'));
+  assert.ok(cssSrc.includes('grid-template-columns: repeat(3, minmax(0, 1fr))'));
+  assert.ok(cssSrc.includes('.ai-single-tools'));
+  assert.ok(!/\.threshold\s*\{/.test(cssSrc));
+});
+
+test('obsolete local assets and tests were removed', () => {
+  [
+    'vendor/compromise.min.js',
+    'data/onet-skills.js',
+    'tools/build-onet-skills.mjs',
+    'samples.js',
+    'test/engine.test.js'
+  ].forEach((rel) => assert.strictEqual(fs.existsSync(path.join(root, rel)), false, rel));
+});
+
+test('package.json runs client + API tests', () => {
+  const pkg = JSON.parse(read('package.json'));
+  assert.strictEqual(pkg.scripts.test, 'node test/client.test.js && node test/analyze.test.js');
+  assert.ok(!/Offline ATS/i.test(pkg.description));
+});
+
+test('source notes and docs no longer describe local scoring/optional AI', () => {
+  const sources = read('data/SOURCES.md');
+  assert.ok(!/onet|O\*NET|compromise/i.test(sources));
+  assert.ok(/PDF\.js/.test(sources));
+  const env = read('.env.example');
+  assert.ok(env.includes('REQUIRED FOR RESUME ANALYSIS'));
+  assert.ok(env.includes('AI_API_KEY='));
+  const readme = read('README.md');
+  const ai = read('AI.md');
+  const deploy = read('DEPLOY.md');
+  const stale = [/Local ATS scoring runs in the browser/i, /AI analysis is optional/i,
+    /local scores remain/i, /legacy provider configuration\) is set/i, /Human review required/i];
+  [readme, ai, deploy].forEach((doc) => stale.forEach((re) => assert.ok(!re.test(doc), String(re))));
+});
+
+console.log(passed + ' passed, ' + failed + ' failed');
+if (failed) process.exit(1);
