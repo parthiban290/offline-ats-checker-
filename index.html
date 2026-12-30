@@ -3,27 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ATS Resume Checker</title>
+<title>The Hiring Desk — AI Resume Screening</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23173e35'/%3E%3Cpath d='M8 23V9h2.7v5.3h10.6V9H24v14h-2.7v-6.1H10.7V23z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 
 <header class="topbar">
   <div class="brand">
-    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/>
-    </svg>
-    <span>ATS Resume Checker</span>
+    <div class="brand-copy">
+      <span class="brand-name">The Hiring Desk</span>
+      <span class="brand-sub">AI resume screening · Talent review workspace</span>
+    </div>
   </div>
   <div class="topbar-actions">
-    <span class="pill ok">Resume text stays private · no upload</span>
     <button class="ghost" id="btnReset" type="button" title="Reset this page">Reset</button>
   </div>
 </header>
 
-<nav class="viewtabs" role="tablist">
-  <button class="vtab active" data-view="single" role="tab" type="button">Single check</button>
-  <button class="vtab" data-view="bulk" role="tab" type="button">Bulk screen &amp; email</button>
+<nav class="viewtabs" role="tablist" aria-label="Workspace views">
+  <button class="vtab active" data-view="single" data-num="01" role="tab" type="button">Single check</button>
+  <button class="vtab" data-view="bulk" data-num="02" role="tab" type="button">Bulk screen &amp; email</button>
 </nav>
 
 <!-- ============================ SINGLE ============================ -->
@@ -31,13 +31,13 @@
 
   <section class="panel input-panel" id="inputPanel">
     <div class="panel-head">
-      <h2><span class="step">1</span> Job description</h2>
+      <h2><span class="step">01</span> Job description</h2>
       <span class="muted small" id="jdCount">0 words</span>
     </div>
     <textarea id="jd" spellcheck="false" placeholder="Paste the full job posting here — responsibilities, requirements, and the 'nice to have' list."></textarea>
 
     <div class="panel-head mt">
-      <h2><span class="step">2</span> Resume</h2>
+      <h2><span class="step">02</span> Resume</h2>
       <span class="muted small">PDF · DOCX · TXT</span>
     </div>
 
@@ -46,7 +46,7 @@
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5-5 5 5"/><path d="M12 5v12"/>
       </svg>
       <p><strong>Drop a resume here</strong> or click to choose a file</p>
-      <p class="muted small">Parsing happens inside this browser tab. Nothing leaves this computer.</p>
+      <p class="muted small">Parsing happens inside this browser tab. Clicking Analyze resume sends a redacted copy of the JD and resume to the configured AI service for scoring.</p>
       <input id="file" type="file" accept=".pdf,.docx,.txt,.md,text/plain,application/pdf" hidden>
     </div>
 
@@ -72,13 +72,17 @@
 
   <section class="panel results-panel" id="results">
     <div class="empty" id="emptyState">
-      <svg viewBox="0 0 24 24" width="46" height="46" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>
-      </svg>
-      <h3>Your ATS report appears here</h3>
-      <p class="muted">Score, missing keywords, section checks, and parser warnings — scored the way Workday, Taleo and Greenhouse-style parsers read a file.</p>
+      <span class="empty-kicker">Awaiting brief</span>
+      <span class="empty-icon">
+        <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>
+        </svg>
+      </span>
+      <h3>Your AI resume analysis appears here</h3>
+      <p class="muted">An AI score, select/reject recommendation, matched and missing requirements, strengths, concerns, and suggested edits — based on the job description and the resume you provide.</p>
+      <span class="empty-rule" aria-hidden="true"></span>
     </div>
-    <div id="report" hidden></div>
+    <div id="aiReview" hidden></div>
   </section>
 
 </div>
@@ -89,19 +93,13 @@
   <div class="rail">
     <section class="panel" id="bulkSetup">
       <div class="panel-head">
-        <h2><span class="step">1</span> Job description</h2>
+        <h2><span class="step">01</span> Job description</h2>
       </div>
-      <textarea id="bulkJd" spellcheck="false" placeholder="Paste the job posting — every resume in the ZIP is scored against this."></textarea>
-
-      <div class="threshold">
-        <div class="threshold-label"><span>Shortlist cut-off</span><span id="thVal">60</span></div>
-        <input type="range" id="threshold" min="20" max="90" step="5" value="60">
-        <div class="scale"><span>20 · strict</span><span>90 · lenient</span></div>
-      </div>
+      <textarea id="bulkJd" spellcheck="false" placeholder="Paste the job posting — every resume in the ZIP is analyzed by AI against this."></textarea>
 
       <div class="panel-head mt">
-        <h2><span class="step">2</span> Resumes zip</h2>
-        <span class="muted small">.zip of PDF / DOCX / TXT</span>
+        <h2><span class="step">02</span> Resumes zip</h2>
+        <span class="muted small">PDF · DOCX · TXT</span>
       </div>
 
       <div class="drop" id="zipDrop" tabindex="0" role="button" aria-label="Choose a zip of resumes">
@@ -125,23 +123,23 @@
       </div>
 
       <button class="primary" id="btnScreen" type="button" disabled>Screen all resumes</button>
+      <div class="bulk-ai-actions">
+        <button class="ghost" id="btnStopAi" type="button" hidden>Stop AI analysis</button>
+        <button class="ghost" id="btnRetryAi" type="button" hidden>Retry failed AI</button>
+      </div>
       <p class="muted tiny" id="bulkHint">Add the job description and a ZIP of resumes.</p>
     </section>
 
     <section class="panel">
       <div class="panel-head"><h2>Emails</h2></div>
-      <label class="note" style="display:block;margin-bottom:6px">
-        <input type="checkbox" id="moveAuto" checked> Move a candidate automatically when the cut-off changes
-      </label>
       <div style="display:grid;gap:8px;margin-top:10px">
         <button class="ghost" id="btnTemplates" type="button">Edit email templates</button>
         <button class="ghost" id="btnGenEmails" type="button" disabled>Build .eml files (ZIP)</button>
         <button class="ghost" id="btnSendSmtp" type="button" disabled>Send outcome emails</button>
         <p class="note" id="sendReason" style="margin:0">Screen resumes first, then this button turns on.</p>
-        <button class="ghost" id="btnExportCsv" type="button" disabled>Export shortlist CSV</button>
+        <button class="ghost" id="btnExportCsv" type="button" disabled>Download results CSV</button>
       </div>
       <div id="smtpStatus" class="note" style="margin-top:8px"></div>
-      <div id="serverBanner" style="margin-top:8px"></div>
     </section>
   </div>
 
@@ -149,14 +147,25 @@
     <div class="bulk-summary" id="bulkSummary" hidden></div>
 
     <div class="empty" id="bulkEmpty">
-      <svg viewBox="0 0 24 24" width="42" height="42" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 8h20v4H2z"/><path d="M10 12h4"/>
-      </svg>
-      <h3>Shortlist and reject lanes appear here</h3>
-      <p class="muted">Every resume is scored against the job description, then sorted into Selected or Rejected. Drag a card — or use its button — to overrule the machine.</p>
+      <span class="empty-kicker">Board empty</span>
+      <span class="empty-icon">
+        <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 8h20v4H2z"/><path d="M10 12h4"/>
+        </svg>
+      </span>
+      <h3>AI screening lanes appear here</h3>
+      <p class="muted">Every resume is read in your browser and analyzed by AI against the job description. AI results land in Selected or Rejected; anything queued, running, or failed stays in Pending until it is analyzed.</p>
+      <span class="empty-rule" aria-hidden="true"></span>
     </div>
 
     <div class="board" id="bulkBoard" hidden>
+      <div class="lane pending" data-lane="pending">
+        <div class="lane-head">
+          <h3><span class="lane-dot"></span>Pending</h3>
+          <span class="lane-count" id="countPending">0</span>
+        </div>
+        <div class="lane-body" id="lanePending" data-lane="pending"></div>
+      </div>
       <div class="lane select" data-lane="select">
         <div class="lane-head">
           <h3><span class="lane-dot"></span>Selected</h3>
@@ -177,7 +186,7 @@
 </div>
 
 <footer class="footer">
-  <span>Resume text is parsed in your browser · PDF.js · Mammoth.js · fflate · No accounts, no cost</span>
+  <span>Resume text is parsed in your browser · AI analysis sends only a redacted copy · PDF.js · Mammoth.js · fflate · No accounts required</span>
 </footer>
 
 <div id="modalRoot"></div>
@@ -187,8 +196,7 @@
 <script src="vendor/pdf.worker.min.js"></script>
 <script src="vendor/mammoth.browser.min.js"></script>
 <script src="vendor/fflate.js"></script>
-<script src="vendor/compromise.min.js"></script>
-<script src="samples.js"></script>
+<script src="privacy.js"></script>
 <script src="app.js"></script>
 <script src="bulk.js"></script>
 <script>
@@ -210,8 +218,8 @@
     }
     return loading;
   }
-  window.ATS_AI = window.ATS_AI || {};
-  window.ATS_AI.ocrPdf = function (pdf, opts) {
+  window.ATS_OCR = window.ATS_OCR || {};
+  window.ATS_OCR.ocrPdf = function (pdf, opts) {
     opts = opts || {};
     return loadTesseract().then(function (Tesseract) {
       return Tesseract.createWorker('eng').then(function (worker) {
@@ -238,36 +246,6 @@
         }
         return chain.then(function () { return worker.terminate(); }).then(function () { return parts.join('\n\n'); });
       });
-    });
-  };
-})();
-</script>
-<script type="module" src="vendor/transformers.min.js"></script>
-<script type="module">
-/* Semantic match adapter (transformers.js + all-MiniLM-L6-v2) — fully local.
-   Model weights vendored at vendor/models/Xenova/all-MiniLM-L6-v2/*. Nothing
-   is downloaded from the internet; inference runs entirely in-browser (WASM).
-   The resume/JD text never leaves the page. */
-import { pipeline, env } from './transformers.min.js';
-
-(function () {
-  env.allowRemoteModels = false;
-  env.backends.onnx.wasm.wasmPaths = './vendor/';
-  env.localModelPath = './vendor/models';
-
-  window.ATS_AI = window.ATS_AI || {};
-  var pipePromise = null;
-  function getPipe() {
-    if (!pipePromise) {
-      pipePromise = pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-    }
-    return pipePromise;
-  }
-  window.ATS_AI.embed = function (text) {
-    return getPipe().then(function (pipe) {
-      return pipe(String(text || ''), { pooling: 'mean', normalize: true });
-    }).then(function (out) {
-      return Array.prototype.slice.call(out.data);
     });
   };
 })();

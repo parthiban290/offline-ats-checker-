@@ -1,216 +1,137 @@
-# ATS Resume Checker — Office Use (100% free)
+# The Hiring Desk — AI Resume Screening
 
-Screen resumes against a job description without uploading anything. No accounts, no API keys, no cloud — resumes never leave this computer.
+Review resumes against a job description with one AI analysis workflow. Resume files are extracted in the browser, and the job description plus resume text are sent as a redacted bundle to a server-side AI provider. There is no local ATS score, no local fallback, and no account system.
 
 ## What it does
 
-- **Single check:** paste a job description + one resume (PDF/DOCX/TXT) → score out of 100 with grade, missing/matched keywords, section & format warnings, and exactly what an ATS extracts.
-- **Bulk screen:** drop a ZIP of many resumes → each is scored and sorted into **Selected** (above cut-off) / **Rejected** lanes. Move cards manually or drag them between lanes. Adjust the cut-off slider; non-manual candidates re-sort live.
-- **Outcome emails:** generate one ready-to-send `.eml` per candidate (`selected/` / `rejected/`) plus a `queue.csv` — zero setup. Or connect your office SMTP and send them all from inside the app.
-- **Export:** shortlist CSV.
+- **Single check:** add a job description and one resume (PDF/DOCX/TXT) → **Analyze resume** → AI score out of 100, SELECT/REJECT decision, summary, matched and missing requirements, strengths, concerns, and suggested edits. From the result you can email the candidate, copy the report, download a `.txt`, or print it.
+- **Bulk screen:** add a job description and a ZIP of resumes → **Screen all resumes**. Each resume is extracted in the browser and analyzed by AI against the JD. Candidates stay in **Pending** while queued, running, or failed, and automatically move to **Selected** or **Rejected** when analysis completes. You can move completed cards manually or drag them between Selected and Rejected. **Stop AI analysis** and **Retry failed AI** are available during/after a run.
+- **Outcome emails:** build a ZIP of ready-to-send `.eml` files (`selected/` and `rejected/`) plus `queue.csv`, or send through the office SMTP/Brevo/Resend setup from the app.
+- **Exports:** download a results CSV containing every candidate and the full AI review fields.
 
----
+AI analysis is required for both Single and Bulk. Without a configured provider, the app explains what is missing and does not produce local scores.
 
-## Setup on a new system
+## How analysis works
 
-### Step 1 — Clone / copy this folder
+1. PDF/DOCX/TXT extraction runs in the browser (PDF.js + Mammoth.js; fflate unpacks ZIPs).
+2. Contact details are redacted best-effort in the browser and again on the server.
+3. `/api/analyze` sends the redacted JD + resume to the configured AI provider with a strict JSON contract.
+4. The result contains:
 
-```bash
-git clone https://github.com/parthiban290/offline-ats-checker-.git
-cd offline-ats-checker-
-```
+| Field | Meaning |
+|-------|---------|
+| `score` | Match score, 0–100 |
+| `decision` | `select` or `reject` |
+| `summary` | Short overall assessment |
+| `matched_requirements` / `missing_requirements` | Up to 8 each |
+| `strengths` / `concerns` / `suggested_edits` | Up to 5 each |
 
-Or copy the folder to your office PC and run directly — no install needed for checking resumes.
+Incomplete or malformed provider output is rejected instead of being silently shown as a partial result. AI scores can be wrong; check the evidence before making a hiring decision.
 
-### Step 2 — Install email dependencies (only needed for sending real email)
+Limits: job description **20–12,000 characters**; resume **40–16,000 characters**. Outside those ranges the app reports an error (Bulk keeps that candidate in Pending with an error status; it is not scored).
+
+## Setup
+
+### 1. Install dependencies
 
 ```bash
 npm install
 ```
 
-*Skip this if you only want to screen resumes locally — no install needed.*
+### 2. Configure email (optional; only for sending from the app)
 
-### Step 3 — Configure office email (SMTP)
+Copy `.env.example` to `.env` for local use, or add the variables in Vercel (Project Settings → Environment Variables). Local `server.js` sends through SMTP; Brevo and Resend HTTP sending are available in the Vercel deployment.
 
-Create your `.env` file from the example:
-
-```bash
-copy .env.example .env
-```
-
-Open `.env` in Notepad and fill in your office SMTP details:
+**Brevo (recommended on Vercel):**
 
 ```
-SMTP_HOST=smtp.yourcompany.com
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_USER=hr@yourcompany.com
-SMTP_PASS=your-office-email-password
-SMTP_FROM=HR Team <hr@yourcompany.com>
-SMTP_REPLY_TO=
-SEND_DELAY_MS=900
-DRY_RUN=false
-PORT=8787
+BREVO_API_KEY=xkeysib-...
+BREVO_SENDER_EMAIL=hr@yourcompany.com
+BREVO_SENDER_NAME=HR Team
+DRY_RUN=true
 ```
 
-**Gmail users:** Use an [App Password](https://myaccount.google.com/apppasswords), not your normal Gmail password (requires 2FA).
+Verify the sender in Brevo. `DRY_RUN=true` rehearses sends without delivering; set it to `false` when ready. Resend and SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) are also supported. See `.env.example`.
 
-### Step 4 — Run
+### 3. Configure AI (required for analysis)
 
-Double-click **`Open ATS Checker.bat`** — it opens the checker in your browser and starts the local email server so sending works.
+Get an API key from one of the supported providers and set it server-side. Never put a key in frontend code or commits.
 
-Or run separately:
-- `start-email-server.bat` — starts the local mail server (`http://127.0.0.1:8787`)
-- `index.html` — open in your browser directly
+| Provider | Key format | Default model | Optional overrides |
+|----------|------------|---------------|--------------------|
+| Gemini | `AIza...` | `gemini-3.5-flash-lite` | `AI_MODEL=...` |
+| OpenAI | `sk-...` | `gpt-6-luna` | `AI_MODEL=...` |
+| OpenRouter | `sk-or-...` | `openai/gpt-6-luna` | `AI_MODEL=...` |
+| Groq | `gsk_...` | `openai/gpt-oss-120b` | `AI_MODEL=...` |
+| Anthropic | `sk-ant-...` | `claude-haiku-5-5` | `AI_MODEL=...` |
+| DeepSeek | `sk-...` | `deepseek-flash` | set `AI_PROVIDER=deepseek` |
 
----
-
-## Rebrand for your office
-
-Change the branding so candidates see your company name instead of generic text:
-
-### 1. Change the app title
-Edit `index.html`:
-- Line `<title>ATS Resume Checker</title>` → `ATS Resume Checker — [Your Company Name]`
-- Header text `ATS Resume Checker` → `ATS Resume Checker — [Your Company Name]`
-
-### 2. Change the email sender
-Set these Environment Variables on the host (Vercel) or in `.env` locally:
 ```
-BREVO_SENDER_EMAIL = hr@yourcompany.com   # verified in Brevo
-BREVO_SENDER_NAME  = HR Team
+AI_API_KEY=your-api-key
+# Optional:
+# AI_PROVIDER=openai       # gemini | openai | openrouter | groq | deepseek | anthropic | custom
+# AI_MODEL=gpt-6-luna
+# AI_TIMEOUT_MS=50000      # clamped to 1000–55000 ms
 ```
-All emails use these as From and Reply-To. Nobody types a sender in the website.
 
-### 3. Change company placeholder in email templates
-Click **Edit email templates** in the app, set:
-- `{{company}}` → your company name
-- `{{sender}}` → your recruiter/HR name
-- `{{role}}` → default job title (optional)
+- Provider-specific aliases also work: `GEMINI_API_KEY`/`GOOGLE_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`.
+- For another OpenAI-compatible provider, set `AI_API_KEY`, `AI_BASE_URL=https://provider.example.com/v1` (public HTTPS on Vercel), and `AI_MODEL`.
+- DeepSeek keys start with `sk-` like OpenAI keys, so set `AI_PROVIDER=deepseek`.
+- Legacy Perchance (`PERCHANCE_API_URL` + `PERCHANCE_API_KEY`) and FreeLLMAPI (`FREELLMAPI_API_KEY` + `FREELLMAPI_BASE_URL`) configurations remain supported only when no direct provider key is set. See `.env.example`.
 
-These are saved automatically in your browser (localStorage) and persist across sessions.
+### 4. Run
 
----
+Double-click **`Open ATS Checker.bat`** to start the local server and open `http://127.0.0.1:8787/`.
+
+Or run `node server.js` and open `http://127.0.0.1:8787/`. Opening `index.html` directly over `file://` can extract resumes, but AI calls are disabled with a clear message; use the local server or a hosted deployment for analysis.
+
+## Deploy to Vercel
+
+The app is a static site plus three serverless functions (`api/status`, `api/send`, `api/analyze`). Vercel serves the static files and functions without a build step. Add `AI_API_KEY` (required) and the email variables (optional) for all environments, then redeploy.
+
+See **`DEPLOY.md`** for the exact import, environment-variable, dry-run, and go-live checklist.
 
 ## How to use
 
 | Task | Steps |
 |------|-------|
-| **Single check** | Paste JD → upload one PDF/DOCX/TXT → Analyze → view score + missing keywords |
-| **Bulk screen** | Switch to "Bulk screen & email" tab → paste JD → drop a ZIP of resumes → Screen all → Selected/Rejected lanes |
-| **Override a decision** | Click "Move to selected/rejected" on any card, or drag cards between lanes |
-| **Send emails** | Bulk: "Send outcome emails". Single: after Analyze, use "Email this candidate". Or "Build .eml files (ZIP)" for drafts |
-| **Export list** | "Export shortlist CSV" |
+| **Single analysis** | Paste JD → upload a PDF/DOCX/TXT → click **Analyze resume** → review the AI score, decision, and supporting sections |
+| **Bulk screening** | Open **Bulk screen & email** → paste JD → drop a ZIP → click **Screen all resumes** → wait for Pending cards to move to Selected/Rejected |
+| **Override a decision** | Move a completed card with its buttons, or drag it between Selected and Rejected |
+| **Send email** | Bulk: **Send outcome emails**. Single: use the email tools after analysis. Or **Build .eml files (ZIP)** for drafts |
+| **Export results** | **Download results CSV** |
 
----
+## Privacy and security
 
-## Deploy to Vercel (share one URL with HR)
+- PDF/DOCX/TXT parsing happens in the browser; ZIP contents are not uploaded as files.
+- AI analysis sends a **redacted text bundle** of the JD and resume to `/api/analyze`. Redaction replaces emails, phone numbers, URLs/domains, handles, and the likely top resume name with placeholders such as `[EMAIL]` and `[NAME]`. It is best-effort: company names, addresses, unusual names, and other identifying details may remain. Remove sensitive text before analyzing if needed.
+- The AI key stays in server-side environment variables and never reaches the browser.
+- `/api/analyze` enforces POST-only same-origin requests, a JSON body limit, input length limits, and a best-effort in-memory rate limit of **120 AI requests per 10 minutes per IP**. A large bulk ZIP can hit this cap; the batch stops and can be retried later.
+- The configured AI provider and email provider receive the data needed for their step. Review their privacy terms before use. The app does not log request text or keys.
+- Redaction and OCR behavior are described in `AI.md`.
 
-The app is a static site plus two serverless functions. Once hosted, HR just opens the URL — no install, no `.bat`, no Smart App Control errors, and resume ZIPs are still parsed **in the browser** (nothing uploaded to a server).
+## Tech and files
 
-### 1. Deploy
-
-```bash
-npm i -g vercel
-vercel login
-vercel --prod
-```
-
-Or push to GitHub and **Import Project** at vercel.com/new — Vercel auto-detects `index.html` and the `api/` folder.
-
-### 2. Add email Environment Variables (Vercel dashboard → Settings → Environment Variables)
-
-**Recommended — Brevo** (free tier, HTTPS, works reliably on Vercel):
-```
-BREVO_API_KEY       = xkeysib-xxxxxxxxxxxxxxxx
-BREVO_SENDER_EMAIL  = hr@yourcompany.com   # verified in Brevo
-BREVO_SENDER_NAME   = HR Team              # optional
-DRY_RUN             = true                # set to false when ready
-```
-All emails use the sender above as From and Reply-To. Nobody types a sender in the website.
-
-Setup:
-1. Sign up free at https://www.brevo.com
-2. Verify your sender email or domain: https://app.brevo.com/settings/senders
-3. Create an API key (SMTP + marketing access): https://app.brevo.com/settings/keys/api
-4. Add the 2 variables above in Vercel, then redeploy
-
-**Or Resend**:
-```
-RESEND_API_KEY = re_xxxxxxxxxxxx
-```
-From email is also entered in the website; verify your domain first at https://resend.com/domains
-
-**Or SMTP**:
-```
-SMTP_HOST   = smtp.yourcompany.com
-SMTP_PORT   = 587
-SMTP_SECURE = false
-SMTP_USER   = hr@yourcompany.com
-SMTP_PASS   = your-password-or-app-password
-SMTP_FROM   = HR Team <hr@yourcompany.com>
-```
-
-Optional: `DRY_RUN=true` to rehearse (nothing actually sent). Set `DRY_RUN=false` when ready.
-
-Redeploy after changing variables.
-
-### 3. How HR uses the hosted URL
-
-1. Open the Vercel URL in Chrome/Edge
-2. **Bulk screen & email** tab → paste JD → drop `resumes.zip` → **Screen all resumes**
-3. Move candidates between Selected/Rejected as needed
-4. Click **Send outcome emails** → check the pre-send list → confirm
-5. For a single resume: **Single check** → Analyze → "Email this candidate" block → set outcome → **Send outcome email**
-
-The app auto-detects hosted vs local: on a URL it calls same-origin `/api/status` and `/api/send`; on `file://` it calls the local `server.js` bridge.
-
-### 4. Rebrand before hosting
-
-Edit `index.html` title/header, then in the app click **Edit email templates** to set company name, sender, and role. See "Rebrand for your office" above.
-
----
-
-## What works without any setup
-
-- ✅ Single resume check (PDF/DOCX/TXT)
-- ✅ Bulk ZIP screening
-- ✅ `.eml` email draft export (open in Outlook/Mail/Gmail drafts)
-- ✅ CSV export
-- ❌ Real email sending via SMTP (needs `.env` + `start-email-server.bat`)
-
----
-
-## File types
-
-PDF (selectable text — scanned PDFs are flagged), DOCX, TXT/MD. Legacy `.doc`, `.rtf`, `.pages`, `.odt` are not supported; export to PDF/DOCX first.
-
----
-
-## Privacy
-
-Everything runs in this browser tab. The only network activity is the optional local mail server (`127.0.0.1:8787`) when you choose to send email.
-
----
-
-## Tech
-
-PDF.js + Mammoth.js + fflate, all vendored locally under `vendor/`.
-
----
-
-## Files included
+- Vendored libraries: PDF.js, Mammoth.js, fflate. Scanned PDFs can lazily use Tesseract.js from a CDN for OCR; the page image stays in a local worker. See `data/SOURCES.md`.
 
 | File | Purpose |
 |------|---------|
-| `index.html` | Single-page UI |
-| `app.css` | Styling |
-| `app.js` | Scoring engine + single-check UI |
-| `bulk.js` | Bulk ZIP screening, lanes, manual override, emails |
-| `server.js` | Local mail bridge (`127.0.0.1:8787`) |
-| `start-email-server.bat` | Starts mail server + installs nodemailer once |
-| `Open ATS Checker.bat` | Opens app in browser |
-| `.env.example` | SMTP config template (copy to `.env`) |
-| `package.json` | Node dependencies (nodemailer) |
-| `vendor/` | PDF.js, Mammoth.js, fflate (locally vendored) |
-| `test/` | 27/27 engine tests + sample resumes/ZIP |
+| `index.html` | Single-page workspace UI |
+| `app.css` | Responsive styling |
+| `app.js` | Resume extraction + AI-only Single check UI and report export |
+| `bulk.js` | Bulk ZIP screening, AI queue, lanes, CSV/EML/email workflow |
+| `api/analyze.js` | Server-side AI proxy + strict result validation |
+| `api/status.js` | Safe AI/email readiness summary |
+| `api/send.js` | Hosted email sending endpoint |
+| `privacy.js` | Best-effort contact/name redaction shared by browser and server |
+| `server.js` | Local static + email + AI bridge on `127.0.0.1:8787` |
+| `vendor/` | PDF.js, Mammoth.js, fflate |
+| `data/SOURCES.md` | Third-party source/attribution notes |
+| `test/client.test.js` | Client helper/UI contract checks |
+| `test/analyze.test.js` | API/redaction/strict-output checks |
+
+Run the automated checks with:
+
+```bash
+npm test
+```

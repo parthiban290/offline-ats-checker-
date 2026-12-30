@@ -2,6 +2,8 @@
    Reports whether outcome-email sending is configured on the host. */
 'use strict';
 
+const AI = require('./analyze.js')._internals;
+
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -37,6 +39,7 @@ module.exports = async function handler(req, res) {
     fromName,
     message,
     mode,
-    dryRun: String(process.env.DRY_RUN || '').toLowerCase() === 'true'
+    dryRun: String(process.env.DRY_RUN || '').toLowerCase() === 'true',
+    ai: AI.publicAiStatus(process.env)
   });
 };

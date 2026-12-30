@@ -2,12 +2,12 @@
   "name": "ats-resume-checker",
   "version": "2.0.0",
   "private": true,
-  "description": "Offline ATS resume checker with bulk ZIP screening and outcome emails",
+  "description": "AI resume screening workspace with bulk ZIP review and outcome emails",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "send": "node server.js",
-    "test": "node test/engine.test.js"
+    "test": "node test/client.test.js && node test/analyze.test.js"
   },
   "dependencies": {
     "nodemailer": "^6.9.13"
