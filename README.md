@@ -4,7 +4,7 @@ Review resumes against a job description with one AI analysis workflow. Resume f
 
 ## What it does
 
-- **Single check:** add a job description and one resume (PDF/DOCX/TXT) → **Analyze resume** → AI score out of 100, SELECT/REJECT decision, summary, matched and missing requirements, strengths, concerns, and suggested edits. From the result you can email the candidate, copy the report, download a `.txt`, or print it.
+- **Single check:** add a job description and one resume (PDF/DOCX/TXT) → **Analyze resume** → AI score out of 100, Selected/Rejected shortlist decision, summary, skills breakdown (matched, gap, required, tools, languages, technical), matched and missing requirements, strengths, and concerns. From the result you can email the candidate, copy the report, download a `.txt`, or print it.
 - **Bulk screen:** add a job description and a ZIP of resumes → **Screen all resumes**. Each resume is extracted in the browser and analyzed by AI against the JD. Candidates stay in **Pending** while queued, running, or failed, and automatically move to **Selected** or **Rejected** when analysis completes. You can move completed cards manually or drag them between Selected and Rejected. **Stop AI analysis** and **Retry failed AI** are available during/after a run.
 - **Outcome emails:** build a ZIP of ready-to-send `.eml` files (`selected/` and `rejected/`) plus `queue.csv`, or send through the office SMTP/Brevo/Resend setup from the app.
 - **Exports:** download a results CSV containing every candidate and the full AI review fields.

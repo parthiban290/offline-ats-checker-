@@ -352,20 +352,56 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
+  function normalizeSkillList(value, max) {
+    var seen = {};
+    var out = [];
+    (Array.isArray(value) ? value : []).forEach(function (item) {
+      var text = '';
+      if (typeof item === 'string' || typeof item === 'number') text = String(item);
+      else if (item && typeof item === 'object') text = String(item.text || item.skill || item.name || item.requirement || '');
+      text = text.replace(/\s+/g, ' ').trim();
+      if (!text) return;
+      var key = text.toLowerCase();
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push(text);
+    });
+    return out.slice(0, max || 12);
+  }
+
   function normalizeAiData(data) {
     var r = (data && data.review && typeof data.review === 'object') ? data.review : {};
     function list(v) { return Array.isArray(v) ? v : []; }
     var score = (typeof r.score === 'number' && isFinite(r.score)) ? Math.max(0, Math.min(100, Math.round(r.score))) : null;
     var decision = r.decision === 'select' ? 'select' : r.decision === 'reject' ? 'reject' : '';
+    var matched = list(r.matched_requirements);
+    var missing = list(r.missing_requirements);
+    var rawSkills = (r.skills && typeof r.skills === 'object' && !Array.isArray(r.skills)) ? r.skills : {};
+    var matchedNames = normalizeSkillList(matched.map(function (m) { return (m && typeof m === 'object') ? m.requirement : m; }), 12);
+    var gapNames = normalizeSkillList(missing.map(function (m) { return (m && typeof m === 'object') ? m.requirement : m; }), 12);
+    var requiredSkills = normalizeSkillList(rawSkills.required || rawSkills.required_skills || rawSkills.requiredSkills, 12);
+    var matchedSkills = normalizeSkillList(rawSkills.matched || rawSkills.matched_skills || rawSkills.matchedSkills, 12);
+    var gapSkills = normalizeSkillList(rawSkills.gaps || rawSkills.gap || rawSkills.gap_skills || rawSkills.gapSkills || rawSkills.missing_skills, 12);
+    if (!requiredSkills.length) requiredSkills = normalizeSkillList(matchedNames.concat(gapNames), 12);
+    if (!matchedSkills.length) matchedSkills = matchedNames;
+    if (!gapSkills.length) gapSkills = gapNames;
     return {
       score: score,
       decision: decision,
       summary: typeof r.summary === 'string' ? r.summary : '',
-      matched: list(r.matched_requirements),
-      missing: list(r.missing_requirements),
+      matched: matched,
+      missing: missing,
       strengths: list(r.strengths),
       concerns: list(r.concerns),
       edits: list(r.suggested_edits),
+      skills: {
+        tools: normalizeSkillList(rawSkills.tools || rawSkills.tools_and_platforms, 12),
+        languages: normalizeSkillList(rawSkills.languages || rawSkills.programming_languages, 12),
+        technical: normalizeSkillList(rawSkills.technical || rawSkills.technical_skills || rawSkills.other_technical || rawSkills.other, 12),
+        required: requiredSkills,
+        matched: matchedSkills,
+        gaps: gapSkills
+      },
       model: data && data.model ? String(data.model) : '',
       routedVia: data && data.routedVia ? String(data.routedVia) : ''
     };
@@ -399,11 +435,49 @@
     return score >= 90 ? 'A' : score >= 80 ? 'B+' : score >= 70 ? 'B' : score >= 60 ? 'C' : score >= 45 ? 'D' : 'F';
   }
 
-  function aiHeadline(score, decision) {
-    if (decision === 'select') return (score !== null && score >= 80) ? 'Strong match' : 'AI recommends selection';
-    if (decision === 'reject') return (score !== null && score < 60) ? 'High risk of rejection' : 'AI recommends rejection';
-    if (score === null) return 'AI analysis';
-    return score >= 80 ? 'Strong match' : score >= 60 ? 'Needs a pass' : 'High risk of rejection';
+  function aiHeadline(decision) {
+    if (decision === 'select') return 'Selected';
+    if (decision === 'reject') return 'Rejected';
+    return 'AI analysis';
+  }
+
+  function aiShortlistLine(r) {
+    if (!r.decision) return '';
+    var ok = r.decision === 'select';
+    var skills = r.skills;
+    var html = '<div class="shortlist-line ' + (ok ? 'ok' : 'bad') + '" data-shortlist="' + esc(r.decision) + '">'
+      + '<span class="shortlist-badge">' + (ok ? 'Selected' : 'Rejected') + '</span>'
+      + '<span class="shortlist-line-title">AI shortlist</span>'
+      + '<span class="shortlist-stat"><b>' + (r.score !== null ? r.score : '—') + '</b> score</span>'
+      + '<span class="shortlist-stat"><b>' + skills.matched.length + '</b> matched skills</span>'
+      + '<span class="shortlist-stat"><b>' + skills.gaps.length + '</b> skill gaps</span>';
+    skills.matched.slice(0, 4).forEach(function (skill) {
+      html += '<span class="chip hit">' + esc(skill) + '</span>';
+    });
+    skills.gaps.slice(0, 4).forEach(function (skill) {
+      html += '<span class="chip miss">' + esc(skill) + '</span>';
+    });
+    return html + '</div>';
+  }
+
+  function aiSkillGroup(title, key, items, cls, empty) {
+    var html = '<div class="skill-group" data-skill-group="' + esc(key) + '"><h5>' + esc(title) + ' <span class="rule"></span>' + items.length + '</h5>';
+    if (!items.length) return html + '<p class="muted small">' + esc(empty) + '</p></div>';
+    html += '<div class="chips">' + items.map(function (skill) {
+      return '<span class="chip ' + cls + '">' + esc(skill) + '</span>';
+    }).join('') + '</div></div>';
+    return html;
+  }
+
+  function aiSkillsPane(skills) {
+    return '<div class="skills-grid">'
+      + aiSkillGroup('Matched skills', 'matched', skills.matched, 'hit', 'No matched skills returned.')
+      + aiSkillGroup('Gap skills', 'gaps', skills.gaps, 'miss', 'No gap skills returned.')
+      + aiSkillGroup('Required skills', 'required', skills.required, 'soft', 'No required skills returned.')
+      + aiSkillGroup('Tools', 'tools', skills.tools, 'extra', 'No tools returned.')
+      + aiSkillGroup('Languages', 'languages', skills.languages, 'extra', 'No languages returned.')
+      + aiSkillGroup('Technical skills', 'technical', skills.technical, 'extra', 'No technical skills returned.')
+      + '</div>';
   }
 
   function ringHtml(score) {
@@ -455,7 +529,7 @@
     var html = '<div class="ai-review" data-ai-review="1" data-ai-decision="' + esc(r.decision) + '">';
     html += '<div class="score-head">' + ringHtml(r.score) + '<div class="score-meta">'
       + '<span class="grade-chip" style="' + chipStyle + '">' + esc(chipLabel) + '</span>'
-      + '<h2>' + esc(aiHeadline(r.score, r.decision)) + '</h2>'
+      + '<h2>' + esc(aiHeadline(r.decision)) + '</h2>'
       + '<p class="verdict">' + esc(r.summary || 'No summary returned.') + '</p>'
       + '<p class="conf-note high">' + esc(meta.join(' · ') || 'AI-generated result') + ' · Only a redacted copy of the JD and resume was sent.</p>';
 
@@ -474,24 +548,32 @@
     }
     html += '</div></div>';
 
+    html += aiShortlistLine(r);
+
+    var skillTotal = normalizeSkillList(
+      r.skills.matched.concat(r.skills.gaps, r.skills.required, r.skills.tools, r.skills.languages, r.skills.technical),
+      100
+    ).length;
+
     html += '<div class="kpi">'
       + '<div><b>' + (r.score !== null ? r.score : '—') + '</b><span>AI match score</span></div>'
+      + '<div><b>' + r.skills.required.length + '</b><span>Required skills</span></div>'
+      + '<div><b>' + r.skills.matched.length + '</b><span>Matched skills</span></div>'
+      + '<div><b>' + r.skills.gaps.length + '</b><span>Gap skills</span></div>'
       + '<div><b>' + r.matched.length + '</b><span>Matched requirements</span></div>'
       + '<div><b>' + r.missing.length + '</b><span>Missing requirements</span></div>'
-      + '<div><b>' + r.strengths.length + '</b><span>Strengths</span></div>'
-      + '<div><b>' + r.concerns.length + '</b><span>Concerns</span></div>'
-      + '<div><b>' + r.edits.length + '</b><span>Suggested edits</span></div>'
       + '</div>';
 
     html += '<div class="tabs" role="tablist" aria-label="AI analysis details">'
-      + '<button class="tab active" type="button" data-tab="matched" role="tab" aria-selected="true">Matched<span class="count">' + r.matched.length + '</span></button>'
+      + '<button class="tab active" type="button" data-tab="skills" role="tab" aria-selected="true">Skills<span class="count">' + skillTotal + '</span></button>'
+      + '<button class="tab" type="button" data-tab="matched" role="tab" aria-selected="false">Matched<span class="count">' + r.matched.length + '</span></button>'
       + '<button class="tab" type="button" data-tab="missing" role="tab" aria-selected="false">Missing<span class="count">' + r.missing.length + '</span></button>'
       + '<button class="tab" type="button" data-tab="strengths" role="tab" aria-selected="false">Strengths<span class="count">' + r.strengths.length + '</span></button>'
       + '<button class="tab" type="button" data-tab="concerns" role="tab" aria-selected="false">Concerns<span class="count">' + r.concerns.length + '</span></button>'
-      + '<button class="tab" type="button" data-tab="suggestions" role="tab" aria-selected="false">Fix list<span class="count">' + r.edits.length + '</span></button>'
       + '</div>';
 
-    html += '<div class="tabpane" data-pane="matched" role="tabpanel">' + aiRequirementPane(r.matched, 'match') + '</div>';
+    html += '<div class="tabpane" data-pane="skills" role="tabpanel">' + aiSkillsPane(r.skills) + '</div>';
+    html += '<div class="tabpane" data-pane="matched" role="tabpanel" hidden>' + aiRequirementPane(r.matched, 'match') + '</div>';
     html += '<div class="tabpane" data-pane="missing" role="tabpanel" hidden>' + aiRequirementPane(r.missing, 'missing') + '</div>';
 
     html += '<div class="tabpane" data-pane="strengths" role="tabpanel" hidden><div class="block"><h4>Strengths <span class="rule"></span>' + r.strengths.length + '</h4>';
@@ -511,18 +593,6 @@
       }).join('') + '</div>';
     } else {
       html += '<p class="muted small">No concerns returned.</p>';
-    }
-    html += '</div></div>';
-
-    html += '<div class="tabpane" data-pane="suggestions" role="tabpanel" hidden><div class="block"><h4>Suggested edits <span class="rule"></span>' + r.edits.length + '</h4>';
-    if (r.edits.length) {
-      html += '<div class="issues">' + r.edits.map(function (e) {
-        var edit = (e && typeof e === 'object') ? e : {};
-        return '<div class="issue low"><span class="dot"></span><div><h5>' + esc(edit.issue || 'Suggested edit') + '</h5>'
-          + (edit.suggestion ? '<p>' + esc(edit.suggestion) + '</p>' : '') + '</div></div>';
-      }).join('') + '</div>';
-    } else {
-      html += '<p class="muted small">No suggested edits returned.</p>';
     }
     html += '</div></div>';
 
@@ -567,6 +637,18 @@
     L.push('SUMMARY:');
     L.push('  ' + (r.summary || 'Not returned.'));
     L.push('');
+    function pushSkills(label, items) {
+      L.push(label + ' (' + items.length + '):');
+      if (items.length) items.forEach(function (item) { L.push('  - ' + item); });
+      else L.push('  None returned.');
+      L.push('');
+    }
+    pushSkills('MATCHED SKILLS', r.skills.matched);
+    pushSkills('GAP SKILLS', r.skills.gaps);
+    pushSkills('REQUIRED SKILLS', r.skills.required);
+    pushSkills('TOOLS', r.skills.tools);
+    pushSkills('LANGUAGES', r.skills.languages);
+    pushSkills('TECHNICAL SKILLS', r.skills.technical);
     L.push('MATCHED REQUIREMENTS (' + r.matched.length + '):');
     if (r.matched.length) r.matched.forEach(function (m, i) {
       L.push('  ' + (i + 1) + '. ' + (m.requirement || 'Matched requirement') + (m.evidence ? ' — ' + m.evidence : ''));
@@ -584,11 +666,6 @@
     L.push('CONCERNS (' + r.concerns.length + '):');
     if (r.concerns.length) r.concerns.forEach(function (v) { L.push('  - ' + ((v && typeof v === 'object') ? (v.text || v.point || '') : v)); });
     else L.push('  None returned.');
-    L.push('');
-    L.push('SUGGESTED EDITS (' + r.edits.length + '):');
-    if (r.edits.length) r.edits.forEach(function (e, i) {
-      L.push('  ' + (i + 1) + '. ' + (e.issue || 'Suggested edit') + (e.suggestion ? ' — ' + e.suggestion : ''));
-    }); else L.push('  None returned.');
     L.push('');
     L.push('AI-generated results can be wrong — verify every claim and quoted evidence before deciding.');
     return L.join('\n');

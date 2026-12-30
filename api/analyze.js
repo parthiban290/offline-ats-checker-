@@ -79,9 +79,10 @@ const SYSTEM_PROMPT = [
   'Produce a match score from 0 to 100 and a select/reject decision.',
   'Set "decision" to "select" only when the resume shows evidence for the core must-have requirements and meets any required years of experience (normally score 70 or higher); otherwise set "decision" to "reject".',
   'Missing must-have requirements, insufficient years, or missing evidence must lower the score.',
-  'Always return every field in this exact shape: {"score":0,"decision":"select","summary":"...","matched_requirements":[{"requirement":"...","evidence":"..."}],"missing_requirements":[{"requirement":"...","why":"..."}],"strengths":["..."],"concerns":["..."],"suggested_edits":[{"issue":"...","suggestion":"..."}]}.',
-  'All eight keys are required. Use an empty array for any section that has no items; never omit a field, return a partial object, or reply with plain text.',
-  'Keep the summary concise. Limit matched_requirements and missing_requirements to the 8 most important items, strengths and concerns to 5 each, and suggested_edits to 5.'
+  'Always return every field in this exact shape: {"score":0,"decision":"select","summary":"...","matched_requirements":[{"requirement":"...","evidence":"..."}],"missing_requirements":[{"requirement":"...","why":"..."}],"strengths":["..."],"concerns":["..."],"suggested_edits":[{"issue":"...","suggestion":"..."}],"skills":{"tools":["..."],"languages":["..."],"technical":["..."],"required":["..."],"matched":["..."],"gaps":["..."]}}.',
+  'All nine keys are required. Use an empty array for any section that has no items; never omit a field, return a partial object, or reply with plain text.',
+  'Fill "skills" from the documents: tools (software, platforms, and engineering tools found in the resume), languages (programming languages found in the resume), technical (other technical skills found in the resume), required (core skills the job description asks for), matched (required skills evidenced in the resume), and gaps (required skills not evidenced in the resume).',
+  'Keep the summary concise. Limit matched_requirements and missing_requirements to the 8 most important items, strengths and concerns to 5 each, suggested_edits to 5, and each skills list to 12.'
 ].join(' ');
 
 function httpError(status, message, code) {
@@ -598,6 +599,48 @@ function normalizeStrings(value, maxItems, maxLength) {
   }).filter(Boolean).slice(0, maxItems);
 }
 
+function uniqueStrings(value, maxItems, maxLength) {
+  const seen = Object.create(null);
+  return normalizeStrings(value, maxItems * 2, maxLength).filter(function (item) {
+    const key = item.toLowerCase();
+    if (seen[key]) return false;
+    seen[key] = true;
+    return true;
+  }).slice(0, maxItems);
+}
+
+function requireSkillList(skillsRaw, key) {
+  if (!Object.prototype.hasOwnProperty.call(skillsRaw, key) || skillsRaw[key] === undefined) {
+    throw new Error('AI response omitted "skills.' + key + '".');
+  }
+  if (!Array.isArray(skillsRaw[key])) {
+    throw new Error('AI response field "skills.' + key + '" must be an array.');
+  }
+  return skillsRaw[key];
+}
+
+function normalizeSkills(rawSkills, matched, missing) {
+  if (!rawSkills || typeof rawSkills !== 'object' || Array.isArray(rawSkills)) {
+    throw new Error('AI response field "skills" must be an object.');
+  }
+  const tools = uniqueStrings(requireSkillList(rawSkills, 'tools'), 12, 120);
+  const languages = uniqueStrings(requireSkillList(rawSkills, 'languages'), 12, 120);
+  const technical = uniqueStrings(requireSkillList(rawSkills, 'technical'), 12, 120);
+  const required = uniqueStrings(requireSkillList(rawSkills, 'required'), 12, 120);
+  const matchedSkills = uniqueStrings(requireSkillList(rawSkills, 'matched'), 12, 120);
+  const gaps = uniqueStrings(requireSkillList(rawSkills, 'gaps'), 12, 120);
+  const requiredNames = uniqueStrings(matched.map(function (item) { return item.requirement; }), 12, 120);
+  const gapNames = uniqueStrings(missing.map(function (item) { return item.requirement; }), 12, 120);
+  return {
+    tools: tools,
+    languages: languages,
+    technical: technical,
+    required: required.length ? required : uniqueStrings(requiredNames.concat(gapNames), 12, 120),
+    matched: matchedSkills.length ? matchedSkills : requiredNames,
+    gaps: gaps.length ? gaps : gapNames
+  };
+}
+
 function normalizeMatched(value, maxItems) {
   return listValue(value).map(function (item) {
     if (typeof item === 'string' || typeof item === 'number') {
@@ -694,16 +737,20 @@ function normalizeReview(raw) {
   const strengthsRaw = requireListField(raw, ['strengths', 'pros'], 'strengths');
   const concernsRaw = requireListField(raw, ['concerns', 'weaknesses', 'risks'], 'concerns');
   const editsRaw = requireListField(raw, ['suggested_edits', 'suggestedEdits', 'edits', 'recommendations'], 'suggested_edits');
+  const matched = normalizeMatched(matchedRaw, 8);
+  const missing = normalizeMissing(missingRaw, 8);
+  const skills = normalizeSkills(raw.skills, matched, missing);
 
   return {
     score: score,
     decision: decision,
     summary: summary,
-    matched_requirements: normalizeMatched(matchedRaw, 8),
-    missing_requirements: normalizeMissing(missingRaw, 8),
+    matched_requirements: matched,
+    missing_requirements: missing,
     strengths: normalizeStrings(strengthsRaw, 5, 400),
     concerns: normalizeStrings(concernsRaw, 5, 400),
-    suggested_edits: normalizeEdits(editsRaw, 5)
+    suggested_edits: normalizeEdits(editsRaw, 5),
+    skills: skills
   };
 }
 
