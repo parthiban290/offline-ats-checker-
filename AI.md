@@ -9,7 +9,7 @@ Resume screening is AI-only. The browser extracts PDF/DOCX/TXT text locally, the
 1. The browser checks `/api/status`. If AI is not configured, **Analyze resume** stays disabled and the hint explains how to configure a provider.
 2. Clicking **Analyze resume** validates the inputs: JD **20–12,000 characters**, resume **40–16,000 characters**.
 3. `privacy.js` creates a redacted bundle (`redactBundle(jobDescription, resumeText)`), and the browser posts `{ jobDescription, resumeText, consent: true }` to `/api/analyze`.
-4. The result is normalized and rendered in `#aiReview`: score out of 100, SELECT/REJECT decision, summary, matched requirements, missing requirements, strengths, concerns, and suggested edits. The email outcome selector follows the AI decision.
+4. The result is normalized and rendered in `#aiReview`: score out of 100, Selected/Rejected shortlist decision, summary, skills breakdown (matched, gap, required, tools, languages, technical), matched and missing requirements, strengths, and concerns. The email outcome selector follows the AI decision.
 5. Changing the JD, resume, file, or pressing Reset cancels an in-flight request and clears the previous analysis.
 
 Offline `file://` mode shows an explicit AI-unavailable message instead of calling an API.
@@ -30,7 +30,7 @@ Failure handling in Bulk:
 
 ## Strict AI output contract
 
-The provider must return JSON with these eight keys:
+The provider must return JSON with these nine keys:
 
 - `score` — integer **0–100**
 - `decision` — `"select"` or `"reject"`
@@ -40,6 +40,7 @@ The provider must return JSON with these eight keys:
 - `strengths` — array (max 5)
 - `concerns` — array (max 5)
 - `suggested_edits` — array (max 5)
+- `skills` — object containing six string arrays (max 12 each): `tools`, `languages`, `technical`, `required`, `matched`, and `gaps`
 
 `api/analyze.js` parses and normalizes the response, enforces the limits, and rejects incomplete or malformed results:
 
@@ -47,7 +48,7 @@ The provider must return JSON with these eight keys:
 - `AI_INCOMPLETE` — required sections were missing or invalid
 - `AI_EMPTY` — provider returned no content
 
-If the provider omits `decision`, the server derives it from `score` (`select` at 70+, otherwise `reject`). JSON wrapped in prose or Markdown fences is extracted before parsing. All rendered output is HTML-escaped. Plain-text fallback cards are not used.
+If the provider omits `decision`, the server derives it from `score` (`select` at 70+, otherwise `reject`). Empty `skills.required`, `skills.matched`, or `skills.gaps` arrays fall back to the AI's matched and missing requirement names. JSON wrapped in prose or Markdown fences is extracted before parsing. All rendered output is HTML-escaped. Plain-text fallback cards are not used.
 
 ## Server endpoint behavior
 

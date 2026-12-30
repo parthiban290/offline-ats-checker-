@@ -101,7 +101,15 @@ const REVIEW = {
   missing_requirements: ['Kubernetes'],
   strengths: ['Strong SQL', { text: 'REST API delivery' }],
   concerns: ['No cloud evidence'],
-  suggested_edits: ['Quantify API impact']
+  suggested_edits: ['Quantify API impact'],
+  skills: {
+    tools: ['Docker', 'Git'],
+    languages: ['Python', 'SQL'],
+    technical: ['REST APIs', 'API design'],
+    required: ['Python', 'SQL', 'REST APIs', 'Kubernetes'],
+    matched: ['Python', 'SQL', 'REST APIs'],
+    gaps: ['Kubernetes']
+  }
 };
 
 function completeReview(overrides) {
@@ -113,7 +121,15 @@ function completeReview(overrides) {
     missing_requirements: [],
     strengths: [],
     concerns: [],
-    suggested_edits: []
+    suggested_edits: [],
+    skills: {
+      tools: [],
+      languages: [],
+      technical: [],
+      required: [],
+      matched: [],
+      gaps: []
+    }
   }, overrides || {});
 }
 
@@ -172,12 +188,29 @@ function completeReview(overrides) {
   ok(I.extractJsonObject('```json\n{"a":"}"}\n```').a === '}', 'extracts fenced JSON with brace in string');
   ok(I.normalizeReview(completeReview({ matched_requirements: [{ requirement: 'Python', quote: 'Built APIs' }] })).matched_requirements[0].evidence === 'Built APIs', 'normalizes alternate evidence key');
   ok(/0 to 100/.test(I.SYSTEM_PROMPT) && /"score"/.test(I.SYSTEM_PROMPT) && /"decision"/.test(I.SYSTEM_PROMPT) && /select/.test(I.SYSTEM_PROMPT) && /reject/.test(I.SYSTEM_PROMPT), 'system prompt requests a 0-100 score and select/reject decision');
-  ok(/All eight keys are required/.test(I.SYSTEM_PROMPT) && /never omit a field/.test(I.SYSTEM_PROMPT), 'system prompt requires a complete result with no omitted fields');
+  ok(/All nine keys are required/.test(I.SYSTEM_PROMPT) && /never omit a field/.test(I.SYSTEM_PROMPT), 'system prompt requires a complete result with no omitted fields');
+  ok(/"skills"/.test(I.SYSTEM_PROMPT) && /"tools"/.test(I.SYSTEM_PROMPT) && /"languages"/.test(I.SYSTEM_PROMPT) && /"technical"/.test(I.SYSTEM_PROMPT) && /"required"/.test(I.SYSTEM_PROMPT) && /"matched"/.test(I.SYSTEM_PROMPT) && /"gaps"/.test(I.SYSTEM_PROMPT), 'system prompt requests categorized skills');
   ok(I.normalizeScoreValue(82) === 82 && I.normalizeScoreValue('82/100') === 82 && I.normalizeScoreValue('7/10') === 70, 'score normalization accepts numbers, percentages and /10');
   ok(I.normalizeScoreValue(120) === 100 && I.normalizeScoreValue(-5) === 0 && I.normalizeScoreValue('n/a') === null, 'score normalization clamps and rejects junk');
   ok(I.normalizeDecision('Select') === 'select' && I.normalizeDecision('REJECT') === 'reject' && I.normalizeDecision('not selected') === 'reject', 'decision normalization maps select/reject variants');
   ok(I.normalizeDecision('maybe') === '' && I.normalizeDecision(42) === '', 'decision normalization ignores non-decisions');
-  let nr = I.normalizeReview(completeReview({ score: '7/10', decision: undefined }));
+  let nr = I.normalizeReview(completeReview({ skills: {
+    tools: [' Python ', 'python', 'Git'],
+    languages: ['Python'],
+    technical: ['REST APIs'],
+    required: ['Python', 'SQL'],
+    matched: ['Python'],
+    gaps: ['SQL']
+  } }));
+  ok(nr.skills.tools.length === 2 && nr.skills.tools[0] === 'Python' && nr.skills.tools[1] === 'Git', 'skills are normalized and de-duplicated', nr.skills);
+  ok(nr.skills.languages[0] === 'Python' && nr.skills.technical[0] === 'REST APIs' && nr.skills.required.length === 2 && nr.skills.gaps[0] === 'SQL', 'categorized skills are preserved', nr.skills);
+  nr = I.normalizeReview(completeReview({
+    matched_requirements: [{ requirement: 'Python', evidence: 'Built APIs' }],
+    missing_requirements: ['SQL'],
+    skills: { tools: [], languages: [], technical: [], required: [], matched: [], gaps: [] }
+  }));
+  ok(nr.skills.matched[0] === 'Python' && nr.skills.gaps[0] === 'SQL' && nr.skills.required.length === 2, 'empty skill lists fall back to matched and missing requirements', nr.skills);
+  nr = I.normalizeReview(completeReview({ score: '7/10', decision: undefined }));
   ok(nr.score === 70 && nr.decision === 'select', 'missing decision is derived from score >= 70');
   nr = I.normalizeReview(completeReview({ score: 55, decision: undefined }));
   ok(nr.score === 55 && nr.decision === 'reject', 'missing decision is derived from score < 70');
@@ -189,6 +222,19 @@ function completeReview(overrides) {
   delete missingField.matched_requirements;
   try { I.normalizeReview(missingField); } catch (e) { incompleteErr = e.message; }
   ok(/omitted "matched_requirements"/.test(incompleteErr), 'missing section is rejected as incomplete', incompleteErr);
+  incompleteErr = '';
+  const missingSkills = completeReview();
+  delete missingSkills.skills;
+  try { I.normalizeReview(missingSkills); } catch (e) { incompleteErr = e.message; }
+  ok(/field "skills"/.test(incompleteErr), 'missing skills section is rejected as incomplete', incompleteErr);
+  incompleteErr = '';
+  const missingSkillKey = completeReview();
+  delete missingSkillKey.skills.tools;
+  try { I.normalizeReview(missingSkillKey); } catch (e) { incompleteErr = e.message; }
+  ok(/omitted "skills.tools"/.test(incompleteErr), 'missing skill category is rejected as incomplete', incompleteErr);
+  incompleteErr = '';
+  try { I.normalizeReview(completeReview({ skills: Object.assign({}, completeReview().skills, { languages: 'Python' }) })); } catch (e) { incompleteErr = e.message; }
+  ok(/skills.languages" must be an array/.test(incompleteErr), 'non-array skill category is rejected as incomplete', incompleteErr);
   incompleteErr = '';
   try { I.normalizeReview(completeReview({ strengths: 'not-an-array' })); } catch (e) { incompleteErr = e.message; }
   ok(/must be an array/.test(incompleteErr), 'non-array section is rejected as incomplete', incompleteErr);
