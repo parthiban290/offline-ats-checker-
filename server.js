@@ -10,6 +10,8 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const analyzeHandler = require('./api/analyze.js');
+const analyzeInternals = analyzeHandler._internals;
 
 const ROOT = __dirname;
 const HOST = '127.0.0.1';
@@ -33,6 +35,9 @@ function loadEnvFile() {
 }
 
 const FILE_ENV = loadEnvFile();
+Object.keys(FILE_ENV).forEach(function (key) {
+  if (process.env[key] === undefined) process.env[key] = FILE_ENV[key];
+});
 const ENV = Object.assign({}, FILE_ENV, process.env);
 
 const SMTP = {
@@ -82,7 +87,11 @@ const MIME = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.pdf': 'application/pdf',
-  '.map': 'application/json'
+  '.map': 'application/json',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.woff2': 'font/woff2'
 };
 
 function serveStatic(req, res) {
@@ -244,11 +253,13 @@ const server = http.createServer(async (req, res) => {
       message: mode === 'brevo' ? 'Ready — sender is configured from environment variables'
         : !nodemailer ? 'nodemailer is not installed — run "npm install" in this folder'
           : (!SMTP.host || !SMTP.user || !SMTP.pass) ? 'Add BREVO_API_KEY (recommended) or SMTP_HOST/USER/PASS to .env'
-            : 'Ready'
+            : 'Ready',
+      ai: analyzeInternals.publicAiStatus(ENV)
     });
   }
   if (p === '/api/verify' && req.method === 'GET') return handleVerify(req, res);
   if (p === '/api/send' && req.method === 'POST') return handleSend(req, res);
+  if (p === '/api/analyze') return analyzeHandler(req, res);
   if (p === '/api/stop' && req.method === 'POST') return handleStop(req, res);
 
   return serveStatic(req, res);

@@ -1,81 +1,117 @@
-# Optional AI adapters (fully client-side, privacy-preserving)
+# AI resume analysis
 
-The checker is **offline by default** — nothing leaves the browser. The following
-optional adapters upgrade accuracy *only if you choose to load them*. Each one is a
-plain global object, `window.ATS_AI`, defined before `app.js` runs. If it is absent,
-the built-in offline logic is used instead.
+Resume screening is AI-only. The browser extracts PDF/DOCX/TXT text locally, then sends a redacted JD + resume bundle to the same-origin `/api/analyze` endpoint. The server calls the configured AI provider and returns a strict review object. There is no local ATS score, local keyword engine, or local fallback.
 
-## 1. Semantic similarity (transformers.js + MiniLM)
+## Flow
 
-**Active by default (fully local).** `index.html` ships a module adapter that defines
-`window.ATS_AI.embed`. It upgrades the **JD relevance** metric from
-synonym-normalised TF‑IDF to true sentence embeddings using
-`Xenova/all-MiniLM-L6-v2`. Runs entirely in-browser (WASM); the model weights are
-**vendored in the repo** (`vendor/models/Xenova/all-MiniLM-L6-v2/`) and loaded
-from the same origin — **nothing is downloaded from the internet** and the
-resume/JD text never leaves the page. If loading fails, the built-in offline
-TF‑IDF value stands.
+### Single check
 
-For reference, the adapter is already bundled in `index.html`:
+1. The browser checks `/api/status`. If AI is not configured, **Analyze resume** stays disabled and the hint explains how to configure a provider.
+2. Clicking **Analyze resume** validates the inputs: JD **20–12,000 characters**, resume **40–16,000 characters**.
+3. `privacy.js` creates a redacted bundle (`redactBundle(jobDescription, resumeText)`), and the browser posts `{ jobDescription, resumeText, consent: true }` to `/api/analyze`.
+4. The result is normalized and rendered in `#aiReview`: score out of 100, SELECT/REJECT decision, summary, matched requirements, missing requirements, strengths, concerns, and suggested edits. The email outcome selector follows the AI decision.
+5. Changing the JD, resume, file, or pressing Reset cancels an in-flight request and clears the previous analysis.
 
-```js
-import { pipeline, env } from './transformers.min.js';
-env.allowRemoteModels = false;
-env.backends.onnx.wasm.wasmPaths = './vendor/';
-env.localModelPath = './vendor/models';
-window.ATS_AI.embed = async (text) => {
-  const pipe = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-  const out = await pipe(text, { pooling: 'mean', normalize: true });
-  return Array.from(out.data);
-};
+Offline `file://` mode shows an explicit AI-unavailable message instead of calling an API.
+
+### Bulk screen
+
+1. **Screen all resumes** is enabled only when AI is configured, the JD is **20–12,000 characters**, and a ZIP is loaded.
+2. The ZIP is unpacked in the browser. Each readable resume is extracted with `E.extractFile`; extracted text is measured and sent through the AI queue. Resumes shorter than 40 or longer than 16,000 characters remain in Pending with `RESUME_LIMIT` and are not sent to the provider.
+3. Analysis runs at most **3 concurrent requests**, with a **65-second** client timeout per request. Candidate states progress while queued/running; completed candidates move to Selected or Rejected based on the AI decision.
+4. **Stop AI analysis** aborts in-flight batch requests and marks unfinished candidates with an `AI_STOPPED` status. **Retry failed AI** retries retryable failures (it does not retry length or extraction errors).
+5. Manual lane moves set the candidate decision and lock it. Only AI-completed cards can be moved.
+
+Failure handling in Bulk:
+
+- Fatal batch errors stop the queue: `AI_NOT_CONFIGURED`, `AI_AUTH_FAILED`, `AI_RATE_LIMITED`, `JD_TOO_SHORT`, `JD_TOO_LONG`, `CROSS_ORIGIN`, `CONSENT_REQUIRED`.
+- Unfinished candidates remain in **Pending** with an explicit error/stopped status; there is no local score fallback.
+- Per-candidate failures are shown on the card and can be retried with **Retry failed AI**.
+
+## Strict AI output contract
+
+The provider must return JSON with these eight keys:
+
+- `score` — integer **0–100**
+- `decision` — `"select"` or `"reject"`
+- `summary` — non-empty string
+- `matched_requirements` — array (max 8)
+- `missing_requirements` — array (max 8)
+- `strengths` — array (max 5)
+- `concerns` — array (max 5)
+- `suggested_edits` — array (max 5)
+
+`api/analyze.js` parses and normalizes the response, enforces the limits, and rejects incomplete or malformed results:
+
+- `AI_BAD_JSON` — provider output was not valid/parseable JSON
+- `AI_INCOMPLETE` — required sections were missing or invalid
+- `AI_EMPTY` — provider returned no content
+
+If the provider omits `decision`, the server derives it from `score` (`select` at 70+, otherwise `reject`). JSON wrapped in prose or Markdown fences is extracted before parsing. All rendered output is HTML-escaped. Plain-text fallback cards are not used.
+
+## Server endpoint behavior
+
+`/api/analyze.js` (also routed by local `server.js`) enforces:
+
+- `POST` only; cross-origin requests rejected (`CROSS_ORIGIN`)
+- JSON body ≤ 128 KB
+- JD 20–12,000 characters (`JD_TOO_SHORT` / `JD_TOO_LONG`)
+- Resume 40–16,000 characters (`RESUME_TOO_SHORT` / `RESUME_TOO_LONG`)
+- `consent === true` (`CONSENT_REQUIRED`)
+- re-runs privacy redaction defensively
+- best-effort in-memory limit of **120 requests per 10 minutes per IP** (`AI_RATE_LIMITED`)
+- upstream timeout via `AI_TIMEOUT_MS` (default 50 s, clamped 1–55 s); `vercel.json` sets function `maxDuration` to 60 s
+
+Errors use safe codes/messages without exposing keys: `AI_NOT_CONFIGURED`, `CONSENT_REQUIRED`, `CROSS_ORIGIN`, `JD_TOO_SHORT`, `JD_TOO_LONG`, `RESUME_TOO_SHORT`, `RESUME_TOO_LONG`, `AI_RATE_LIMITED`, `AI_AUTH_FAILED`, `AI_UPSTREAM`, `AI_BAD_RESPONSE`, `AI_BAD_JSON`, `AI_INCOMPLETE`, `AI_EMPTY`, `AI_PROMPT_TOO_LONG`, `AI_TIMEOUT`, `AI_UNREACHABLE`, and `AI_ERROR`.
+
+## Provider configuration
+
+AI configuration is required for analysis. Add a provider key to server-side environment variables (Vercel or local `.env`). Never expose the key in frontend code or commits.
+
+```dotenv
+AI_API_KEY=...
+# Optional overrides:
+# AI_PROVIDER=openai       # gemini | openai | openrouter | groq | deepseek | anthropic | custom
+# AI_MODEL=gpt-6-luna
+# AI_TIMEOUT_MS=50000
+# Custom OpenAI-compatible endpoint:
+# AI_BASE_URL=https://your-provider.example.com/v1
+# AI_MODEL=your-model-name
 ```
-```
 
-`app.js` calls `ATS_AI.embed(jd)` and `ATS_AI.embed(resume)`, computes cosine
-similarity, and repaints the "JD relevance" KPI. With no adapter, the offline
-TF‑IDF value stands.
+### Direct providers
 
-## 2. OCR for scanned PDFs (Tesseract.js)
+- **Gemini:** `AIza...` key; default `gemini-3.5-flash-lite`. Native `generateContent` API with JSON response mode.
+- **OpenAI:** `sk-...` key; default `gpt-6-luna`. GPT-5/6 and o-series use `max_completion_tokens` and developer messages; GPT-6 Luna / GPT-5.1+ use `reasoning_effort: "none"` where supported. Other models use `max_tokens` + temperature.
+- **OpenRouter:** `sk-or-...` key; default `openai/gpt-6-luna`. OpenAI-compatible `/chat/completions`.
+- **Groq:** `gsk_...` key; default `openai/gpt-oss-120b`. OpenAI-compatible, JSON object response mode.
+- **DeepSeek:** `sk-...` key; requires `AI_PROVIDER=deepseek` because the prefix matches OpenAI; default `deepseek-flash`.
+- **Anthropic:** `sk-ant-...` key; default `claude-haiku-5-5`. Native `/v1/messages` API.
+- **Custom OpenAI-compatible:** set `AI_API_KEY`, `AI_BASE_URL` (public HTTPS on Vercel), and `AI_MODEL`. On Vercel, `localhost` base URLs are rejected.
 
-**Active by default (lazy).** `index.html` already ships a small loader that defines
-`window.ATS_AI.ocrPdf`. Tesseract.js is **not** downloaded until a PDF with no text
-layer (a scanned document) is uploaded — so normal use stays fast. OCR runs in a
-local worker; the page image never leaves the browser.
+Provider-specific aliases also work instead of `AI_API_KEY`: `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`.
 
-`app.js`'s `extractPdf` checks for `ATS_AI.ocrPdf(pdf, { numPages })` only when the
-text layer is empty, renders each page to a canvas via PDF.js, and runs Tesseract on
-it. If the adapter returns more text than the empty layer, that text is used and the
-report notes "Recovered via OCR adapter". If Tesseract can't load (offline/CDN
-blocked), it silently falls back to the PDF's own text layer.
+Legacy fallbacks are used only when no direct provider key is configured:
 
-For reference, the adapter's core is:
+- Perchance: `PERCHANCE_API_URL` + `PERCHANCE_API_KEY` (public HTTPS on Vercel)
+- FreeLLMAPI: `FREELLMAPI_API_KEY` + `FREELLMAPI_BASE_URL` (public HTTPS on Vercel)
 
-```js
-window.ATS_AI.ocrPdf = async (pdf, opts) => {
-  const worker = await Tesseract.createWorker('eng');
-  const parts = [];
-  for (let p = 1; p <= (opts.numPages || pdf.numPages); p++) {
-    const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 2 });
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width; canvas.height = viewport.height;
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    const { data } = await worker.recognize(canvas);
-    parts.push(data.text);
-  }
-  await worker.terminate();
-  return parts.join('\n\n');
-};
-```
+If a direct key is present but invalid, the endpoint returns a configuration/auth error instead of silently falling back.
 
-If the adapter returns more text than the empty text layer, the result is used and
-the report notes "Recovered via OCR adapter".
+`/api/status` exposes only a safe summary (`configured`, `ok`, provider, label, model, message), never the key. The Single and Bulk UIs use this to gate analysis and explain configuration problems.
+
+## Privacy and redaction
+
+`privacy.js` is shared by browser and server. It replaces emails, phone numbers, URLs/domains, handles, and the likely top resume name with `[EMAIL]`, `[PHONE]`, `[URL]`, `[HANDLE]`, and `[NAME]`. Skills, dates, metrics, and titles are kept.
+
+Redaction is **best-effort**: company names, addresses, unusual names, and other identifying details may remain. Remove sensitive text from the source before analysis if needed. The app does not log request text or keys; the configured AI provider receives the redacted bundle.
+
+## OCR for scanned PDFs (Tesseract.js)
+
+`index.html` lazily loads Tesseract.js from jsDelivr only when a PDF has no usable text layer. OCR runs in a local worker; the page image does not leave the browser. If Tesseract cannot load (offline/CDN blocked), the app falls back to the PDF's own text layer and flags the file as scanned.
 
 ## Notes
 
-- Both adapters are **opt-in**. The committed site ships without them, so the repo
-  stays light and the privacy promise ("nothing leaves the browser") holds.
-- `compromise` (bundled at `vendor/compromise.min.js`) is a *local* NLP library used
-  for candidate-name extraction — it also never makes a network call.
-- Keeping model/worker URLs on a CDN is fine: the *model weights* are public and
-  contain no user data; only inference happens locally.
+- No local ATS scoring/semantic model assets are shipped. `compromise` and the O*NET taxonomy were removed.
+- Candidate name/email guesses for email tools are simple regex heuristics (`guessResumeName`, `guessEmail`), not local scoring.
+- Tests: `node test/client.test.js && node test/analyze.test.js` (or `npm test`).
