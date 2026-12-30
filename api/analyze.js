@@ -318,7 +318,9 @@ function normalizeProviderName(raw) {
 
 function detectProviderFromKey(key) {
   const value = String(key || '');
-  if (/^AIza/.test(value)) return 'gemini';
+  // Google AI Studio keys start with AIza... (standard) or AQ... (auth keys
+  // created since May 2026). Both are sent with the x-goog-api-key header.
+  if (/^AIza/.test(value) || /^AQ\./.test(value)) return 'gemini';
   if (/^sk-ant-/.test(value)) return 'anthropic';
   if (/^sk-or-/.test(value)) return 'openrouter';
   if (/^gsk_/.test(value)) return 'groq';

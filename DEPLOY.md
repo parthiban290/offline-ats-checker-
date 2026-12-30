@@ -32,7 +32,7 @@ AI analysis is required for Single check and Bulk screening. Without a provider 
 | `AI_TIMEOUT_MS` | optional `50000` (clamped to 1000–55000 ms) | Production, Preview, Development |
 | `AI_BASE_URL` | optional custom OpenAI-compatible base URL (public HTTPS; requires `AI_MODEL`) | Production, Preview, Development |
 
-- With `AI_API_KEY` alone, the provider is detected from the prefix: `AIza...` → Gemini, `sk-...` → OpenAI, `sk-or-...` → OpenRouter, `gsk_...` → Groq, `sk-ant-...` → Anthropic.
+- With `AI_API_KEY` alone, the provider is detected from the prefix: `AIza...` or `AQ...` → Gemini, `sk-...` → OpenAI, `sk-or-...` → OpenRouter, `gsk_...` → Groq, `sk-ant-...` → Anthropic.
 - DeepSeek keys also start with `sk-`; set `AI_PROVIDER=deepseek`.
 - Provider-specific aliases also work: `GEMINI_API_KEY`/`GOOGLE_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`.
 - For another OpenAI-compatible provider, set `AI_API_KEY`, `AI_BASE_URL`, and `AI_MODEL`. `AI_BASE_URL` must be public HTTPS; Vercel cannot reach `localhost` or `127.0.0.1`.

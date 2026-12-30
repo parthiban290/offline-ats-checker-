@@ -81,7 +81,7 @@ AI_API_KEY=...
 
 ### Direct providers
 
-- **Gemini:** `AIza...` key; default `gemini-3.5-flash-lite`. Native `generateContent` API with JSON response mode.
+- **Gemini:** `AIza...` or `AQ...` key; default `gemini-3.5-flash-lite`. Both are sent with the `x-goog-api-key` header. Native `generateContent` API with JSON response mode. (`AQ...` auth keys are the default for keys created in Google AI Studio since May 2026 and can take up to a minute to activate.)
 - **OpenAI:** `sk-...` key; default `gpt-6-luna`. GPT-5/6 and o-series use `max_completion_tokens` and developer messages; GPT-6 Luna / GPT-5.1+ use `reasoning_effort: "none"` where supported. Other models use `max_tokens` + temperature.
 - **OpenRouter:** `sk-or-...` key; default `openai/gpt-6-luna`. OpenAI-compatible `/chat/completions`.
 - **Groq:** `gsk_...` key; default `openai/gpt-oss-120b`. OpenAI-compatible, JSON object response mode.
