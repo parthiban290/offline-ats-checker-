@@ -1196,9 +1196,6 @@
     if (!experience.levelOk && experience.requiredMin > 0) {
       shortlistReasons.push('Seniority gap — JD asks for ' + experience.jdLevel + ', resume reads as ' + experience.resumeLevel + '.');
     }
-    if (rep && rep.keywords && rep.keywords.requirementCoverage != null && rep.keywords.requirementCoverage < 0.5 && requiredMissing.length > 0) {
-      shortlistReasons.push('Semantic match covers fewer than half of the JD requirements.');
-    }
 
     /* ---- suggestions ---- */
     var suggestions = [];
