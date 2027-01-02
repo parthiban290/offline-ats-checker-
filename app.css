@@ -154,44 +154,70 @@ button, summary, input[type="checkbox"], input[type="range"] { -webkit-tap-highl
 }
 .topbar .ghost:hover:not(:disabled) { background: #f4f6f3; border-color: #b6c2b9; color: var(--ink); }
 
-/* ---------------- section navigation ---------------- */
+/* ---------------- workspace sidebar navigation ---------------- */
+.app-shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  align-items: start;
+}
+.view-stage { min-width: 0; }
 .viewtabs {
+  position: sticky;
+  top: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 220px;
+  height: calc(100vh - 64px);
+  margin: 0;
+  padding: 20px 12px;
+  border-right: 1px solid var(--line);
+  background: #fff;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.sidebar-label {
+  margin: 0 10px 8px;
+  color: var(--topbar-faint);
+  font: 600 9.5px/1.4 var(--mono);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.sidebar-note {
+  margin: auto 10px 4px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-faint);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.vtab {
   display: flex;
   align-items: center;
-  gap: 26px;
+  gap: 9px;
   width: 100%;
-  margin: 0;
-  padding: 0 max(28px, calc((100% - 1460px) / 2 + 28px));
-  border-bottom: 1px solid var(--line);
-  background: #fff;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.viewtabs::-webkit-scrollbar { display: none; }
-.vtab {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  height: 50px;
-  padding: 0 2px;
+  min-height: 44px;
+  padding: 10px 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--ink-soft);
-  box-shadow: inset 0 -2px 0 transparent;
-  font: 600 13.5px/1.2 var(--sans);
-  white-space: nowrap;
+  box-shadow: none;
+  font: 600 13.5px/1.25 var(--sans);
+  text-align: left;
+  white-space: normal;
   transition: color .15s, box-shadow .15s, background .15s;
 }
 .vtab::before {
   content: attr(data-num);
+  flex: none;
   color: #5f6c65;
   font: 500 10px/1 var(--mono);
   letter-spacing: .03em;
 }
-.vtab:hover { color: var(--ink); box-shadow: inset 0 -2px 0 #dce3dc; }
-.vtab.active { color: var(--ink); box-shadow: inset 0 -2px 0 var(--brand); }
+.vtab:hover { color: var(--ink); background: var(--subtle); }
+.vtab.active { color: var(--brand-dark); background: var(--brand-soft); box-shadow: inset 3px 0 0 var(--brand); }
 .vtab.active::before { color: var(--brand); }
 
 /* ---------------- layouts and panels ---------------- */
@@ -1372,6 +1398,38 @@ label.note > .inp { display: block; }
   .bulk-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
+@media (max-width: 860px) {
+  .app-shell { display: block; }
+  .viewtabs {
+    position: sticky;
+    top: 64px;
+    z-index: 30;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    height: auto;
+    padding: 8px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .viewtabs::-webkit-scrollbar { display: none; }
+  .sidebar-label, .sidebar-note { display: none; }
+  .vtab {
+    flex: none;
+    width: auto;
+    min-height: 40px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  .vtab.active { box-shadow: inset 0 -2px 0 var(--brand); }
+}
+
 @media (max-width: 840px) {
   .board { grid-template-columns: minmax(0, 1fr); }
 }
@@ -1386,8 +1444,8 @@ label.note > .inp { display: block; }
   .topbar { position: static; gap: 10px; padding: 10px 16px; min-height: 56px; }
   .brand-name { font-size: 18px; }
   .brand-sub { display: none; }
-  .viewtabs { gap: 22px; width: 100%; padding: 0 16px; }
-  .vtab { height: 46px; font-size: 13px; }
+  .viewtabs { position: static; gap: 4px; width: 100%; padding: 8px 12px; }
+  .vtab { min-height: 40px; padding: 8px 10px; font-size: 12.5px; }
   .layout { gap: 16px; padding: 16px 12px 20px; }
   .panel { padding: 16px; border-radius: 9px; }
   .panel-head h2 { font-size: 15.5px; }

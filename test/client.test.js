@@ -396,6 +396,28 @@ test('interviews.js lists Selected candidates only and wires scheduling', () => 
   assert.ok(!/threshold/.test(ivSrc));
 });
 
+test('workspace sidebar has four views and an Add interview section', () => {
+  assert.ok(/<aside class="viewtabs"/.test(htmlSrc));
+  assert.ok(htmlSrc.includes('data-view="single"'));
+  assert.ok(htmlSrc.includes('data-view="bulk"'));
+  assert.ok(htmlSrc.includes('data-view="interviews"'));
+  assert.ok(htmlSrc.includes('data-view="add-interview"'));
+  assert.ok(htmlSrc.includes('id="view-add-interview"'));
+  assert.ok(htmlSrc.includes('id="btnAddInterview"'));
+  assert.ok(htmlSrc.includes('id="manualInterviewList"'));
+  assert.ok(htmlSrc.includes('id="manualConfigStatus"'));
+  assert.ok(ivSrc.includes('openManualInterview'));
+  assert.ok(ivSrc.includes('renderManual'));
+  assert.ok(ivSrc.includes("ats.manualInterviews.v1"));
+  assert.ok(ivSrc.includes('data-manual-act="schedule"'));
+  assert.ok(ivSrc.includes('data-manual-act="remove"'));
+  assert.ok(appSrc.includes("name === 'add-interview'"));
+  assert.ok(appSrc.includes("addView.hidden = name !== 'add-interview'"));
+  assert.ok(cssSrc.includes('.app-shell'));
+  assert.ok(/grid-template-columns: 220px minmax\(0, 1fr\)/.test(cssSrc));
+  assert.ok(cssSrc.includes('flex-direction: column'));
+});
+
 test('interview scheduler supports Google Meet, dual invites, interview types, and Supabase status', () => {
   assert.ok(bulkSrc.includes('id="ivInterviewerEmail"'));
   assert.ok(bulkSrc.includes('type="email" maxlength="254"'));

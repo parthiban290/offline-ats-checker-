@@ -21,11 +21,17 @@
   </div>
 </header>
 
-<nav class="viewtabs" role="tablist" aria-label="Workspace views">
+<div class="app-shell">
+<aside class="viewtabs" role="tablist" aria-label="Workspace views" aria-orientation="vertical">
+  <span class="sidebar-label">Workspace</span>
   <button class="vtab active" data-view="single" data-num="01" role="tab" type="button">Single check</button>
   <button class="vtab" data-view="bulk" data-num="02" role="tab" type="button">Bulk screen &amp; email</button>
   <button class="vtab" data-view="interviews" data-num="03" role="tab" type="button">Interview scheduler</button>
-</nav>
+  <button class="vtab" data-view="add-interview" data-num="04" role="tab" type="button">Add interview</button>
+  <span class="sidebar-note">Screen, schedule, or add an interview manually.</span>
+</aside>
+
+<main class="view-stage">
 
 <!-- ============================ SINGLE ============================ -->
 <div class="layout" id="view-single">
@@ -208,6 +214,29 @@
     </div>
     <div id="ivSchedulerList"></div>
   </section>
+</div>
+
+<!-- ============================ ADD INTERVIEW ============================ -->
+<div class="layout add-interview-layout" id="view-add-interview" hidden>
+  <section class="panel iv-rail">
+    <div class="panel-head">
+      <h2><span class="step">01</span> Add interview</h2>
+    </div>
+    <p class="muted small">Schedule an interview manually for any candidate, even if they were not screened in Single check or Bulk screen.</p>
+    <button class="primary" id="btnAddInterview" type="button">Add interview</button>
+    <div id="manualConfigStatus" class="iv-config-status" aria-live="polite" style="margin-top:14px"></div>
+    <p class="muted tiny" style="margin-top:12px">Uses the same meeting link, dual email invitation, .ics attachment, and optional Supabase save as the scheduler. Added interviews stay in this browser until removed.</p>
+  </section>
+  <section class="panel" id="manualInterviewPanel">
+    <div class="panel-head">
+      <h2><span class="step">02</span> Added interviews</h2>
+      <span class="muted small" id="manualCount">0 added</span>
+    </div>
+    <div id="manualInterviewList"></div>
+  </section>
+</div>
+
+</main>
 </div>
 
 <footer class="footer">

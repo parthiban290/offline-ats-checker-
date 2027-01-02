@@ -1165,19 +1165,23 @@
     refreshGate();
   });
 
-  // ---- top-level view switch (single / bulk) ----
+  // ---- top-level view switch (single / bulk / scheduler / add interview) ----
   function showView(name) {
     Array.prototype.forEach.call(document.querySelectorAll('.vtab'), function (b) {
-      b.classList.toggle('active', b.getAttribute('data-view') === name);
+      var active = b.getAttribute('data-view') === name;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     $('#view-single').hidden = name !== 'single';
     $('#view-bulk').hidden = name !== 'bulk';
     var ivView = $('#view-interviews');
     if (ivView) ivView.hidden = name !== 'interviews';
+    var addView = $('#view-add-interview');
+    if (addView) addView.hidden = name !== 'add-interview';
     var resetBtn = $('#btnReset');
-    if (resetBtn) resetBtn.hidden = name === 'interviews';
+    if (resetBtn) resetBtn.hidden = name === 'interviews' || name === 'add-interview';
     if (name === 'bulk' && global.ATS_BULK && global.ATS_BULK.onShow) global.ATS_BULK.onShow();
-    if (name === 'interviews' && global.ATS_SCHEDULER && global.ATS_SCHEDULER.onShow) global.ATS_SCHEDULER.onShow();
+    if ((name === 'interviews' || name === 'add-interview') && global.ATS_SCHEDULER && global.ATS_SCHEDULER.onShow) global.ATS_SCHEDULER.onShow(name);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 

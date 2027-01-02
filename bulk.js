@@ -407,6 +407,7 @@
           state.ai = ai;
           paintAiUi();
           if (!state.screened && !state.extracting) showIdleHint();
+          if (global.ATS_SCHEDULER && typeof global.ATS_SCHEDULER.refresh === 'function') global.ATS_SCHEDULER.refresh();
         }
         return ai;
       });

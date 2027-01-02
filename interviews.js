@@ -85,13 +85,120 @@
       }
     }
     var dbText = d && d.configured ? 'Supabase ready' : 'Session only (not persisted)';
-    return '<div class="iv-config-status" data-iv-config="1">'
-      + '<div><b>Meeting provider</b><span>' + esc(meetingText) + '</span></div>'
-      + '<div><b>Database</b><span>' + esc(dbText) + '</span></div>'
-      + '</div>';
+    return '<div><b>Meeting provider</b><span>' + esc(meetingText) + '</span></div>'
+      + '<div><b>Database</b><span>' + esc(dbText) + '</span></div>';
   }
 
   function genProvider(value) { return value === 'google' ? 'google' : value === 'jitsi' ? 'jitsi' : value; }
+
+  var MANUAL_KEY = 'ats.manualInterviews.v1';
+  var manualCache = null;
+
+  function loadManual() {
+    if (manualCache) return manualCache;
+    var list = [];
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(MANUAL_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        list = parsed.filter(function (iv) { return iv && typeof iv === 'object' && iv.joinUrl; });
+      }
+    } catch (e) {}
+    manualCache = list;
+    return list;
+  }
+
+  function saveManual(list) {
+    manualCache = list;
+    try {
+      if (global.localStorage) global.localStorage.setItem(MANUAL_KEY, JSON.stringify(list));
+    } catch (e) {}
+  }
+
+  function manualCardHtml(iv, index) {
+    var provider = providerLabel(iv.provider);
+    var interviewer = iv.interviewerName || iv.interviewerEmail
+      ? '<p class="muted small">' + esc(provider) + ' · Interviewer: ' + esc(iv.interviewerName || 'Interviewer')
+        + (iv.interviewerEmail ? ' · ' + esc(iv.interviewerEmail) : '') + '</p>'
+      : '<p class="muted small">' + esc(provider) + '</p>';
+    return '<article class="iv-cand-card" data-manual-index="' + index + '" data-manual-card="1">'
+      + '<div class="iv-cand-head"><div class="iv-cand-copy">'
+      + '<span class="iv-cand-kicker">Manual add · ' + esc(provider) + '</span>'
+      + '<h3>' + esc(iv.candidateName || 'Candidate') + '</h3>'
+      + '<p class="muted small">' + esc(iv.candidateEmail || '') + ' · ' + esc(iv.role || 'the advertised role') + '</p>'
+      + '</div></div>'
+      + '<div class="iv-result" data-manual-scheduled="1">'
+      + '<h4>' + esc(iv.interviewName || 'Interview') + ' scheduled</h4>'
+      + '<p>' + esc(whenText(iv)) + ' · ' + esc(iv.durationMinutes) + ' minutes</p>'
+      + interviewer
+      + '<div class="iv-link-row">'
+      + '<input class="inp iv-manual-link" readonly value="' + esc(iv.joinUrl) + '" aria-label="Meeting link">'
+      + '<button class="ghost" type="button" data-manual-act="copy">Copy link</button>'
+      + '<a class="ghost" href="' + esc(iv.joinUrl) + '" target="_blank" rel="noopener noreferrer">Open link</a>'
+      + '</div>'
+      + '<div class="iv-actions"><button class="ghost" type="button" data-manual-act="schedule">Reschedule interview</button>'
+      + '<button class="ghost" type="button" data-manual-act="remove">Remove</button></div>'
+      + '</div></article>';
+  }
+
+  function renderManual() {
+    var root = $('#view-add-interview');
+    if (!root) return;
+    var config = $('#manualConfigStatus');
+    if (config) config.innerHTML = configStatusHtml();
+    var list = loadManual();
+    var count = $('#manualCount');
+    if (count) count.textContent = list.length + ' added';
+    var host = $('#manualInterviewList');
+    if (!host) return;
+    if (!list.length) {
+      host.innerHTML = '<div class="empty iv-empty" data-manual-empty="1">'
+        + '<span class="empty-kicker">No manual interviews</span>'
+        + '<span class="empty-icon">'
+        + '<svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">'
+        + '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M12 13v5M9.5 15.5h5"/></svg>'
+        + '</span>'
+        + '<h3>No interviews added yet</h3>'
+        + '<p class="muted">Click <strong>Add interview</strong> to schedule a candidate directly without running Single check or Bulk screen first. Both the candidate and interviewer receive the meeting link and calendar invitation.</p>'
+        + '</div>';
+      return;
+    }
+    host.innerHTML = '<div class="iv-cand-list">' + list.map(manualCardHtml).join('') + '</div>';
+  }
+
+  function openManualInterview(existing) {
+    var B = global.ATS_BULK;
+    if (!B || typeof B.openScheduleInterview !== 'function') return;
+    var entry = existing && existing.joinUrl ? existing : null;
+    var candidate = {
+      name: entry ? (entry.candidateName || '') : '',
+      email: entry ? (entry.candidateEmail || '') : '',
+      interview: entry
+    };
+    var opts = {
+      role: entry ? (entry.role || '') : '',
+      interviewName: entry ? (entry.interviewName || 'Interview') : 'Interview',
+      render: false,
+      onScheduled: function (iv) {
+        var list = loadManual().slice();
+        var replaced = false;
+        if (entry) {
+          for (var i = 0; i < list.length; i++) {
+            if (list[i] === entry || (entry.id && list[i].id === entry.id && list[i].joinUrl === entry.joinUrl)) {
+              list[i] = iv;
+              replaced = true;
+              break;
+            }
+          }
+        }
+        if (!replaced) list.unshift(iv);
+        entry = iv;
+        saveManual(list);
+        renderManual();
+      }
+    };
+    B.openScheduleInterview(candidate, opts);
+  }
 
   function cardHtml(item, index) {
     var iv = item.interview;
@@ -203,6 +310,8 @@
   function refresh() {
     var root = $('#view-interviews');
     if (root && !root.hidden) render();
+    var addRoot = $('#view-add-interview');
+    if (addRoot && !addRoot.hidden) renderManual();
   }
 
   function bind() {
@@ -210,6 +319,33 @@
     if (singleBtn) singleBtn.addEventListener('click', function () { if (global.ATS_SHOW_VIEW) global.ATS_SHOW_VIEW('single'); });
     var bulkBtn = $('#btnGoBulk');
     if (bulkBtn) bulkBtn.addEventListener('click', function () { if (global.ATS_SHOW_VIEW) global.ATS_SHOW_VIEW('bulk'); });
+    var addBtn = $('#btnAddInterview');
+    if (addBtn) addBtn.addEventListener('click', function () { openManualInterview(null); });
+    var manualHost = $('#manualInterviewList');
+    if (manualHost) {
+      manualHost.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('button[data-manual-act]') : null;
+        if (!btn) return;
+        var card = btn.closest('[data-manual-index]');
+        if (!card) return;
+        var index = Number(card.getAttribute('data-manual-index'));
+        var list = loadManual();
+        var entry = list[index];
+        if (!entry) return;
+        var act = btn.getAttribute('data-manual-act');
+        if (act === 'copy') {
+          var input = card.querySelector('.iv-manual-link');
+          if (input) copyLink(input.value, btn);
+        } else if (act === 'schedule') {
+          openManualInterview(entry);
+        } else if (act === 'remove') {
+          var next = list.slice();
+          next.splice(index, 1);
+          saveManual(next);
+          renderManual();
+        }
+      });
+    }
     var host = $('#ivSchedulerList');
     if (!host) return;
     host.addEventListener('click', function (e) {
@@ -234,8 +370,13 @@
 
   global.ATS_SCHEDULER = {
     render: render,
+    renderManual: renderManual,
     refresh: refresh,
-    onShow: render,
-    getSelected: selectedCandidates
+    onShow: function (name) {
+      if (name === 'add-interview') renderManual();
+      else render();
+    },
+    getSelected: selectedCandidates,
+    getManualInterviews: loadManual
   };
 })(typeof window !== 'undefined' ? window : globalThis);
