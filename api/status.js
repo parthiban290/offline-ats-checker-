@@ -42,6 +42,7 @@ module.exports = async function handler(req, res) {
     mode,
     dryRun: String(process.env.DRY_RUN || '').toLowerCase() === 'true',
     ai: AI.publicAiStatus(process.env),
-    meeting: INTERVIEW.meetingStatus(process.env)
+    meeting: INTERVIEW.meetingStatus(process.env),
+    database: INTERVIEW.databaseStatus(process.env)
   });
 };

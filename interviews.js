@@ -60,6 +60,39 @@
     } else fallback();
   }
 
+  function providerLabel(value) {
+    if (value === 'google') return 'Google Meet';
+    if (value === 'jitsi') return 'Jitsi Meet';
+    return value || 'Meeting link';
+  }
+
+  function configStatusHtml() {
+    var B = global.ATS_BULK;
+    var m = B && typeof B.getMeetingStatus === 'function' ? B.getMeetingStatus() : null;
+    var d = B && typeof B.getDatabaseStatus === 'function' ? B.getDatabaseStatus() : null;
+    if (!m && !d) return '';
+    var meetingText = 'Jitsi Meet';
+    if (m) {
+      meetingText = m.label || providerLabel(m.provider);
+      if (m.configured === false) {
+        meetingText += ' — not configured';
+      } else {
+        var options = Array.isArray(m.options) ? m.options : [];
+        var google = options.filter(function (o) { return o && o.value === 'google'; })[0];
+        if (genProvider(m.provider) !== 'google' && google) {
+          meetingText += google.available ? ' · Google Meet ready' : ' · Google Meet not configured';
+        }
+      }
+    }
+    var dbText = d && d.configured ? 'Supabase ready' : 'Session only (not persisted)';
+    return '<div class="iv-config-status" data-iv-config="1">'
+      + '<div><b>Meeting provider</b><span>' + esc(meetingText) + '</span></div>'
+      + '<div><b>Database</b><span>' + esc(dbText) + '</span></div>'
+      + '</div>';
+  }
+
+  function genProvider(value) { return value === 'google' ? 'google' : value === 'jitsi' ? 'jitsi' : value; }
+
   function cardHtml(item, index) {
     var iv = item.interview;
     var scheduled = !!(iv && iv.joinUrl);
@@ -80,8 +113,11 @@
     if (scheduled) {
       html += '<div class="iv-result" data-iv-scheduled="1">'
         + '<h4>' + esc(iv.interviewName || 'Interview') + ' scheduled</h4>'
-        + '<p>' + esc(whenText(iv)) + ' · ' + esc(iv.durationMinutes) + ' minutes'
-        + (iv.interviewerName ? ' · ' + esc(iv.interviewerName) : '') + '</p>'
+        + '<p>' + esc(whenText(iv)) + ' · ' + esc(iv.durationMinutes) + ' minutes</p>'
+        + '<p class="muted small">' + esc(providerLabel(iv.provider))
+        + (iv.interviewerName || iv.interviewerEmail
+          ? ' · Interviewer: ' + esc(iv.interviewerName || 'Interviewer') + (iv.interviewerEmail ? ' · ' + esc(iv.interviewerEmail) : '')
+          : '') + '</p>'
         + '<div class="iv-link-row">'
         + '<input class="inp iv-cand-link" readonly value="' + esc(iv.joinUrl) + '" aria-label="Meeting link">'
         + '<button class="ghost" type="button" data-iv-act="copy">Copy link</button>'
@@ -137,6 +173,8 @@
     }
     var count = $('#ivCount');
     if (count) count.textContent = list.length + ' selected';
+    var config = $('#ivConfigStatus');
+    if (config) config.innerHTML = configStatusHtml();
     var host = $('#ivSchedulerList');
     if (!host) return;
     if (!list.length) {

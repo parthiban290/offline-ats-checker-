@@ -7,7 +7,7 @@ Review resumes against a job description with one AI analysis workflow. Resume f
 - **Single check:** add a job description and one resume (PDF/DOCX/TXT) → **Analyze resume** → AI score out of 100, Selected/Rejected shortlist decision, summary, skills breakdown (matched, gap, required, tools, languages, technical), matched and missing requirements, strengths, and concerns. From the result you can email the candidate, copy the report, download a `.txt`, or print it.
 - **Bulk screen:** add a job description and a ZIP of resumes → **Screen all resumes**. Each resume is extracted in the browser and analyzed by AI against the JD. Candidates stay in **Pending** while queued, running, or failed, and automatically move to **Selected** or **Rejected** when analysis completes. You can move completed cards manually or drag them between Selected and Rejected. **Stop AI analysis** and **Retry failed AI** are available during/after a run.
 - **Outcome emails:** build a ZIP of ready-to-send `.eml` files (`selected/` and `rejected/`) plus `queue.csv`, or send through the office SMTP/Brevo/Resend setup from the app.
-- **Interview scheduler:** a separate **Interview scheduler** tab lists **Selected** candidates only (from Single check and the Bulk Selected lane). Choose a candidate, enter the interview name, date/time, time zone, duration, role, interviewer, and optional notes. The app generates a unique Jitsi Meet link that includes the interview name and candidate name (for example `https://meet.jit.si/technical-interview-jane-doe-<random>`), emails the candidate the link plus an `.ics` calendar invitation, and shows scheduled details and copy/open/reschedule actions in the scheduler tab, on the candidate card, and in Details. Rejected and pending candidates never appear in the scheduler tab.
+- **Interview scheduler:** a separate **Interview scheduler** tab lists **Selected** candidates only (from Single check and the Bulk Selected lane). Choose a candidate, pick an interview type/round (with common presets or a custom name), enter date/time, time zone, duration, role, interviewer name, required interviewer email, meeting provider, and optional notes. The app generates either a **Google Meet** link (when Google Calendar OAuth is configured) or a **Jitsi Meet** link whose room includes the interview and candidate name, emails **both the candidate and interviewer** the link plus an `.ics` calendar invitation with both attendees, and shows scheduled details and copy/open/reschedule actions in the scheduler tab, on the candidate card, and in Details. Rejected and pending candidates never appear in the scheduler tab. Add optional **Supabase** env vars to persist scheduled interview records; otherwise interviews stay in the browser session only.
 - **Schedule from results:** Selected candidates also keep their quick **Schedule interview** action in the single result and on Selected bulk cards; all entries share the same interview details.
 - **Exports:** download a results CSV containing every candidate and the full AI review fields.
 
@@ -101,7 +101,7 @@ See **`DEPLOY.md`** for the exact import, environment-variable, dry-run, and go-
 | **Bulk screening** | Open **Bulk screen & email** → paste JD → drop a ZIP → click **Screen all resumes** → wait for Pending cards to move to Selected/Rejected |
 | **Override a decision** | Move a completed card with its buttons, or drag it between Selected and Rejected |
 | **Send email** | Bulk: **Send outcome emails**. Single: use the email tools after analysis. Or **Build .eml files (ZIP)** for drafts |
-| **Schedule interview** | Open **Interview scheduler** (or click **Schedule interview** on a Selected single result/card) → choose a Selected candidate → enter interview name, date/time/timezone/duration, role, interviewer, and optional notes → **Generate meeting link & send invite**. The candidate gets the Jitsi link (with interview + candidate name) and `.ics` calendar invite by email |
+| **Schedule interview** | Open **Interview scheduler** (or click **Schedule interview** on a Selected single result/card) → choose a Selected candidate → choose interview type/round, date/time/timezone/duration, role, interviewer name/email, Google Meet or Jitsi Meet, and optional notes → **Generate meeting link & send invites**. Both the candidate and interviewer receive the link and `.ics` calendar invite by email. Google Meet and Supabase saving need the optional env vars in `DEPLOY.md` |
 | **Export results** | **Download results CSV** |
 
 ## Privacy and security
@@ -125,15 +125,16 @@ See **`DEPLOY.md`** for the exact import, environment-variable, dry-run, and go-
 | `bulk.js` | Bulk ZIP screening, AI queue, lanes, CSV/EML/email workflow, interview scheduler modal |
 | `interviews.js` | Separate Interview scheduler tab: lists only Selected candidates from Single/Bulk and manages scheduled interviews |
 | `api/analyze.js` | Server-side AI proxy + strict result validation |
-| `api/status.js` | Safe AI/email/meeting readiness summary |
+| `api/status.js` | Safe AI/email/meeting/database readiness summary |
 | `api/send.js` | Hosted email sending endpoint (Brevo, Resend, or SMTP) |
-| `api/interview.js` | Interview scheduling: Jitsi link generation, `.ics` invite, and email delivery |
+| `api/interview.js` | Interview scheduling: Jitsi or Google Meet link, dual-recipient `.ics` invites, optional Supabase persistence |
 | `privacy.js` | Best-effort contact/name redaction shared by browser and server |
 | `server.js` | Local static + email + AI bridge on `127.0.0.1:8787` |
 | `vendor/` | PDF.js, Mammoth.js, fflate |
 | `data/SOURCES.md` | Third-party source/attribution notes |
 | `test/client.test.js` | Client helper/UI contract checks |
 | `test/analyze.test.js` | API/redaction/strict-output checks |
+| `test/interview.test.js` | Scheduling, timezone, ICS, Google Meet, dual email, and Supabase checks |
 
 Run the automated checks with:
 

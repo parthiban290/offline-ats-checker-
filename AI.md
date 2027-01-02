@@ -30,7 +30,14 @@ Failure handling in Bulk:
 
 ## Interview scheduling (Selected candidates)
 
-Selected candidates get a **Schedule interview** action in the single result and on Selected bulk cards, plus a separate **Interview scheduler** tab that lists only Selected candidates from the current Single/Bulk session (Rejected and Pending never appear there). The user chooses the interview name, date, time, IANA timezone, duration, role, interviewer name, and optional notes. `POST /api/interview` validates everything, converts the local wall-clock time to UTC, generates a unique Jitsi Meet room whose name includes the interview and candidate (for example `https://meet.jit.si/technical-interview-jane-doe-<random>`), builds a `METHOD:REQUEST` `.ics` attachment, and sends the invitation through the same Brevo/Resend/SMTP configuration as `/api/send`. The response includes the join link, interview name, and email status; the UI shows the scheduled interview in the scheduler tab, on the card, and in Details. Rescheduling creates a new link and sends a new invite. Scheduling is not stored in a database, so it stays in the page session. Meeting configuration: `MEETING_PROVIDER=jitsi` (default) and optional `MEETING_BASE_URL` for a self-hosted Jitsi base URL.
+Selected candidates get a **Schedule interview** action in the single result and on Selected bulk cards, plus a separate **Interview scheduler** tab that lists only Selected candidates from the current Single/Bulk session (Rejected and Pending never appear there). The user chooses an interview type/round (common presets or custom text), date, time, IANA timezone, duration, role, interviewer name, required interviewer email, meeting provider, and optional notes.
+
+`POST /api/interview` validates everything, converts the local wall-clock time to UTC, and creates either:
+
+- **Jitsi Meet** (default when Google credentials are absent, or when selected/forced with `MEETING_PROVIDER=jitsi`): a unique room whose name includes interview + candidate + random suffix, for example `https://meet.jit.si/technical-interview-jane-doe-<random>`. Optional `MEETING_BASE_URL` supports a self-hosted Jitsi base.
+- **Google Meet** (default when `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REFRESH_TOKEN` exist, or when `meetingProvider: "google"` is requested): exchange the refresh token at Google OAuth, insert a Google Calendar event with `conferenceData.createRequest` (`type: "hangoutsMeet"`, `conferenceDataVersion=1`, `sendUpdates=none`), optionally poll the event if the conference is pending, and return the Google-generated Meet link plus calendar event references. Google Meet codes are random and do not include names.
+
+It builds a `METHOD:REQUEST` `.ics` attachment with **both candidate and interviewer as attendees**, then sends two emails through the same Brevo/Resend/SMTP configuration as `/api/send`: one to the candidate and one to the interviewer. The response includes the join link, provider, interviewer details, per-recipient email results (`emails`), and the legacy candidate `email` object. If one recipient fails, the link is still returned with HTTP 502 and per-recipient status. The UI shows the scheduled interview in the scheduler tab, on the card, and in Details. Scheduling is saved in the browser session only unless optional Supabase variables (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) are configured; when configured, `/api/interview` inserts a row into `public.interviews` after attempting the emails and reports `{database:{configured,saved,...}}`. Database failure never hides a created link or sent emails. See `DEPLOY.md` for the Google OAuth steps and Supabase SQL.
 
 ## Strict AI output contract
 
@@ -104,7 +111,7 @@ Legacy fallbacks are used only when no direct provider key is configured:
 
 If a direct key is present but invalid, the endpoint returns a configuration/auth error instead of silently falling back.
 
-`/api/status` exposes only a safe summary (`configured`, `ok`, provider, label, model, message), never the key. The Single and Bulk UIs use this to gate analysis and explain configuration problems.
+`/api/status` exposes only a safe summary (`configured`, `ok`, provider, label, model, message), never the key. The Single and Bulk UIs use this to gate analysis and explain configuration problems. It also reports safe `meeting` status (active provider, available provider options, missing-config message) and `database` status (Supabase ready or session-only); it never exposes credentials.
 
 ## Privacy and redaction
 

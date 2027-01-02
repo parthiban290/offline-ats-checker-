@@ -396,6 +396,29 @@ test('interviews.js lists Selected candidates only and wires scheduling', () => 
   assert.ok(!/threshold/.test(ivSrc));
 });
 
+test('interview scheduler supports Google Meet, dual invites, interview types, and Supabase status', () => {
+  assert.ok(bulkSrc.includes('id="ivInterviewerEmail"'));
+  assert.ok(bulkSrc.includes('type="email" maxlength="254"'));
+  assert.ok(bulkSrc.includes('id="ivProvider"'));
+  assert.ok(bulkSrc.includes('meetingProvider: meetingProvider'));
+  assert.ok(bulkSrc.includes('ivInterviewTypeList'));
+  assert.ok(bulkSrc.includes('INTERVIEW_TYPES'));
+  assert.ok(bulkSrc.includes('getMeetingStatus: function'));
+  assert.ok(bulkSrc.includes('getDatabaseStatus: function'));
+  assert.ok(bulkSrc.includes('Array.isArray(body.emails)'));
+  assert.ok(ivSrc.includes('configStatusHtml'));
+  assert.ok(ivSrc.includes('Google Meet ready'));
+  assert.ok(htmlSrc.includes('id="ivConfigStatus"'));
+  assert.ok(read('api/status.js').includes('database: INTERVIEW.databaseStatus(process.env)'));
+  assert.ok(read('server.js').includes('database: interviewInternals.databaseStatus(ENV)'));
+  assert.ok(read('api/interview.js').includes('createGoogleMeet'));
+  assert.ok(read('api/interview.js').includes('saveInterviewRecord'));
+  assert.ok(read('DEPLOY.md').includes('GOOGLE_REFRESH_TOKEN'));
+  assert.ok(read('DEPLOY.md').includes('SUPABASE_SERVICE_ROLE_KEY'));
+  assert.ok(read('.env.example').includes('GOOGLE_CLIENT_ID'));
+  assert.ok(read('.env.example').includes('SUPABASE_SERVICE_ROLE_KEY'));
+});
+
 test('app.css styles the three-column board and AI single tools', () => {
   assert.ok(cssSrc.includes('.lane.pending'));
   assert.ok(cssSrc.includes('grid-template-columns: repeat(3, minmax(0, 1fr))'));

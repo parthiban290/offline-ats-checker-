@@ -257,7 +257,8 @@ const server = http.createServer(async (req, res) => {
           : (!SMTP.host || !SMTP.user || !SMTP.pass) ? 'Add BREVO_API_KEY (recommended) or SMTP_HOST/USER/PASS to .env'
             : 'Ready',
       ai: analyzeInternals.publicAiStatus(ENV),
-      meeting: interviewInternals.meetingStatus(ENV)
+      meeting: interviewInternals.meetingStatus(ENV),
+      database: interviewInternals.databaseStatus(ENV)
     });
   }
   if (p === '/api/verify' && req.method === 'GET') return handleVerify(req, res);

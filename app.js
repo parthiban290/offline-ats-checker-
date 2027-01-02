@@ -621,7 +621,7 @@
     }
     return '<div class="interview-cta" id="singleInterviewCta" data-single-interview="1">'
       + '<div><h4>Ready to interview?</h4>'
-      + '<p>Schedule the interview manually. We generate a unique meeting link with the interview and candidate name, and email the invite automatically with a calendar attachment.</p></div>'
+      + '<p>Schedule the interview manually. Choose an interview round, interviewer email, and Google Meet or Jitsi Meet; both the candidate and interviewer receive the link and calendar attachment by email.</p></div>'
       + '<button class="primary" id="btnSingleSchedule" type="button">Schedule interview</button>'
       + '</div>';
   }
