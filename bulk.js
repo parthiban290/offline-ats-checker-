@@ -1367,7 +1367,7 @@
       + '<div><b>When</b>' + esc(iv.whenText || ((iv.date || '') + ' at ' + (iv.time || '') + ' (' + (iv.timezone || '') + ')')) + '</div>'
       + '<div><b>Duration</b>' + esc(iv.durationMinutes) + ' minutes</div>'
       + '<div><b>Candidate</b>' + esc(iv.candidateName || 'Candidate') + ' · ' + esc(iv.candidateEmail || '') + '</div>'
-      + '<div><b>Interviewer</b>' + esc(iv.interviewerName || 'Interviewer') + (iv.interviewerEmail ? ' · ' + esc(iv.interviewerEmail) : '') + '</div>'
+      + '<div><b>Interviewer</b>' + esc(iv.interviewerName || 'Interviewer') + (iv.interviewerRole ? ' (' + esc(iv.interviewerRole) + ')' : '') + (iv.interviewerEmail ? ' · ' + esc(iv.interviewerEmail) : '') + '</div>'
       + '<div><b>Invite emails</b>' + esc(emailSummary) + '</div>'
       + '<div><b>Meeting provider</b>' + esc(providerLabel(iv.provider)) + '</div>'
       + '<div><b>Database</b>' + esc(dbLabel) + '</div>'
@@ -1400,6 +1400,21 @@
     var m = meta();
     var existing = c.interview || opts.interview || null;
     var meetingOpts = getMeetingOptions();
+    var savedInterviewers = (global.ATS_SCHEDULER && typeof global.ATS_SCHEDULER.getInterviewers === 'function') ? global.ATS_SCHEDULER.getInterviewers() : [];
+    function findInterviewer(id, email) {
+      for (var i = 0; i < savedInterviewers.length; i++) {
+        if (id && savedInterviewers[i].id === id) return savedInterviewers[i];
+      }
+      if (email) {
+        for (var j = 0; j < savedInterviewers.length; j++) {
+          if (String(savedInterviewers[j].email || '').toLowerCase() === String(email).toLowerCase()) return savedInterviewers[j];
+        }
+      }
+      return null;
+    }
+    var interviewerProfile = findInterviewer(opts.interviewerId || '', existing && existing.interviewerEmail);
+    if (!interviewerProfile && !existing && !opts.interviewerId && savedInterviewers.length) interviewerProfile = savedInterviewers[0];
+    var selectedInterviewerId = interviewerProfile ? interviewerProfile.id : '__manual__';
     var providerDefault = (existing && existing.provider) || (state.meeting && state.meeting.provider) || 'jitsi';
     if (!meetingOpts.some(function (o) { return o.value === providerDefault && o.available; })) {
       var firstAvailable = meetingOpts.filter(function (o) { return o.available; })[0];
@@ -1413,6 +1428,12 @@
     var roleDefault = (existing && existing.role) || opts.role || m.role || defaultRole();
     var interviewerDefault = (existing && existing.interviewerName) || m.sender || '';
     var interviewerEmailDefault = (existing && existing.interviewerEmail) || m.replyTo || state.smtp.from || '';
+    var interviewerRoleDefault = (existing && existing.interviewerRole) || '';
+    if (interviewerProfile) {
+      interviewerDefault = interviewerProfile.name || interviewerDefault;
+      interviewerEmailDefault = interviewerProfile.email || interviewerEmailDefault;
+      interviewerRoleDefault = interviewerProfile.role || interviewerRoleDefault;
+    }
     var nameDefault = (existing && existing.candidateName) || c.name || '';
     var emailDefault = (existing && existing.candidateEmail) || c.email || '';
     var notesDefault = (existing && existing.notes) || '';
@@ -1426,6 +1447,15 @@
       return '<option value="' + esc(o.value) + '"' + (o.value === providerDefault ? ' selected' : '') + (o.available ? '' : ' disabled') + '>'
         + esc(providerLabel(o.value)) + (o.available ? '' : ' — not configured') + '</option>';
     }).join('');
+    var interviewerSelectHtml = '';
+    if (savedInterviewers.length) {
+      interviewerSelectHtml = '<label class="note full">Select interviewer<select class="inp" id="ivInterviewerSelect">'
+        + '<option value="__manual__"' + (selectedInterviewerId === '__manual__' ? ' selected' : '') + '>Enter interviewer manually</option>'
+        + savedInterviewers.map(function (p) {
+          return '<option value="' + esc(p.id) + '"' + (p.id === selectedInterviewerId ? ' selected' : '') + '>' + esc((p.name || 'Interviewer') + (p.role ? ' — ' + p.role : '') + ' · ' + p.email) + '</option>';
+        }).join('')
+        + '</select></label>';
+    }
     var html = '<form id="ivForm" data-interview-form="1">'
       + '<h3>' + titleAction + ' — ' + esc(nameDefault || 'Candidate') + '</h3>'
       + '<p class="muted small" style="margin-bottom:12px">Choose the interview round or type, time and interviewer details. On submit we generate a unique meeting link, email both the candidate and interviewer with an .ics calendar invitation, and save the record when Supabase is configured.</p>'
@@ -1442,7 +1472,9 @@
       + '<label class="note">Duration<select class="inp" id="ivDuration">' + durationChoices.map(function (n) {
         return '<option value="' + n + '"' + (Number(n) === Number(durationDefault) ? ' selected' : '') + '>' + n + ' minutes</option>';
       }).join('') + '</select></label>'
+      + interviewerSelectHtml
       + '<label class="note">Interviewer name<input class="inp" id="ivInterviewer" type="text" maxlength="120" value="' + esc(interviewerDefault) + '" placeholder="Hiring manager name"></label>'
+      + '<label class="note">Interviewer role<input class="inp" id="ivInterviewerRole" type="text" maxlength="120" value="' + esc(interviewerRoleDefault) + '" placeholder="e.g. Engineering Manager"></label>'
       + '<label class="note">Interviewer email<input class="inp" id="ivInterviewerEmail" type="email" maxlength="254" value="' + esc(interviewerEmailDefault) + '" placeholder="interviewer@company.com" required></label>'
       + '<label class="note full">Meeting provider<select class="inp" id="ivProvider">' + providerOptionsHtml + '</select></label>'
       + '<label class="note full">Notes for both invitations (optional)<textarea class="inp" id="ivNotes" maxlength="2000" placeholder="Agenda, documents to bring, or joining instructions">' + esc(notesDefault) + '</textarea></label>'
@@ -1463,6 +1495,16 @@
         providerHint.textContent = providerDescription(providerSelect.value);
       });
     }
+    var ivSelect = modal.querySelector('#ivInterviewerSelect');
+    if (ivSelect) {
+      ivSelect.addEventListener('change', function () {
+        var chosen = findInterviewer(ivSelect.value, '');
+        if (!chosen) return;
+        modal.querySelector('#ivInterviewer').value = chosen.name || '';
+        modal.querySelector('#ivInterviewerRole').value = chosen.role || '';
+        modal.querySelector('#ivInterviewerEmail').value = chosen.email || '';
+      });
+    }
     function showError(message) {
       errEl.hidden = false;
       errEl.innerHTML = '<div class="issue high" role="alert"><span class="dot"></span><div><h5>Could not schedule interview</h5><p>' + esc(message) + '</p></div></div>';
@@ -1481,6 +1523,7 @@
       var duration = Number(field('ivDuration').value);
       var role = field('ivRole').value.trim() || 'the advertised role';
       var interviewer = field('ivInterviewer').value.trim() || 'Interviewer';
+      var interviewerRole = field('ivInterviewerRole').value.trim();
       var interviewerEmail = field('ivInterviewerEmail').value.trim();
       var meetingProvider = field('ivProvider').value;
       var notes = field('ivNotes').value.trim();
@@ -1507,6 +1550,7 @@
           durationMinutes: duration,
           role: role,
           interviewerName: interviewer,
+          interviewerRole: interviewerRole,
           interviewerEmail: interviewerEmail,
           meetingProvider: meetingProvider,
           company: m.company || '',
@@ -1518,6 +1562,7 @@
         btn.disabled = false;
         btn.textContent = oldLabel;
         if (res.body && res.body.interview) {
+          if (!res.body.interview.interviewerRole && interviewerRole) res.body.interview.interviewerRole = interviewerRole;
           c.interview = res.body.interview;
           if (typeof opts.onScheduled === 'function') {
             try { opts.onScheduled(c.interview); } catch (err) {}

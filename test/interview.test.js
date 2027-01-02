@@ -147,6 +147,7 @@ const PAYLOAD = {
   candidateName: 'Jane Doe',
   candidateEmail: 'jane@example.com',
   interviewerName: 'Priya',
+  interviewerRole: 'Engineering Manager',
   interviewerEmail: 'priya@example.com',
   interviewName: 'Technical Interview',
   date: futureDate(2),
@@ -216,6 +217,7 @@ const PAYLOAD = {
     interviewName: 'Technical Interview',
     role: 'Backend Engineer, Platform',
     interviewerName: 'Priya; HR',
+    interviewerRole: 'Hiring Manager',
     interviewerEmail: 'priya@example.com',
     notes: 'Bring portfolio, ID.\nSecond line',
     organizerEmail: 'hr@example.com',
@@ -227,7 +229,7 @@ const PAYLOAD = {
   ok(ics.includes('UID:uid-1@hiring-desk.interview'), 'ICS has stable UID');
   ok(unfoldIcs(ics).includes('SUMMARY:Technical Interview — Jane Doe — Backend Engineer\\, Platform'), 'ICS summary includes interview, candidate and role');
   ok(unfoldIcs(ics).includes('Interview: Technical Interview') && unfoldIcs(ics).includes('Candidate: Jane Doe <jane@example.com>'), 'ICS description includes interview and candidate email');
-  ok(unfoldIcs(ics).includes('Interviewer: Priya\\; HR <priya@example.com>'), 'ICS description includes interviewer and email');
+  ok(unfoldIcs(ics).includes('Interviewer: Priya\\; HR (Hiring Manager) <priya@example.com>'), 'ICS description includes interviewer, role and email');
   ok(ics.includes('ORGANIZER;CN=HR Team:mailto:hr@example.com'), 'ICS organizer is sender');
   const attendeeLines = ics.split('\r\n').filter(function (l) { return l.indexOf('ATTENDEE') === 0; });
   ok(attendeeLines.length === 2, 'ICS has exactly two attendees', attendeeLines);
@@ -243,13 +245,13 @@ const PAYLOAD = {
   console.log('\n== invite emails ==');
   const invite = I.buildInvite({
     candidateName: 'Jane Doe', interviewName: 'Technical Interview', role: 'Backend Engineer', startUtc: start, timezone: 'Asia/Kolkata',
-    durationMinutes: 45, interviewerName: 'Priya', interviewerEmail: 'priya@example.com', joinUrl: 'https://meet.jit.si/technical-interview-jane-doe-test',
+    durationMinutes: 45, interviewerName: 'Priya', interviewerRole: 'Engineering Manager', interviewerEmail: 'priya@example.com', joinUrl: 'https://meet.jit.si/technical-interview-jane-doe-test',
     notes: 'Bring portfolio.', signatureName: 'Priya', company: 'Acme Pvt Ltd'
   });
   ok(invite.subject === 'Technical Interview invitation — Backend Engineer', 'candidate invite subject includes interview name and role', invite.subject);
   ok(invite.body.includes('https://meet.jit.si/technical-interview-jane-doe-test') && invite.body.includes('45 minutes') && invite.body.includes('Bring portfolio.'), 'candidate invite body includes link, duration and notes');
   ok(invite.body.includes('Interview: Technical Interview'), 'candidate invite body includes interview name');
-  ok(invite.body.includes('Interviewer: Priya <priya@example.com>'), 'candidate invite body includes interviewer email');
+  ok(invite.body.includes('Interviewer: Priya (Engineering Manager) <priya@example.com>'), 'candidate invite body includes interviewer role and email');
   const defaultInvite = I.buildInvite({
     candidateName: 'Jane Doe', role: 'Backend Engineer', startUtc: start, timezone: 'Asia/Kolkata',
     durationMinutes: 30, joinUrl: 'https://meet.jit.si/interview-jane-doe-test'
@@ -274,7 +276,7 @@ const PAYLOAD = {
   ok(gEvent.attendees.length === 2 && gEvent.attendees.some(function (a) { return a.email === 'jane@example.com'; }) && gEvent.attendees.some(function (a) { return a.email === 'priya@example.com'; }), 'Google event includes candidate and interviewer as attendees', gEvent.attendees);
   ok(gEvent.start.dateTime === PAYLOAD.date + 'T10:00:00' && gEvent.end.dateTime === PAYLOAD.date + 'T10:45:00' && gEvent.start.timeZone === 'Asia/Kolkata' && gEvent.end.timeZone === 'Asia/Kolkata', 'Google event uses unambiguous local wall-clock time plus IANA timezone', gEvent.start);
   ok(I.localDateTimeString(new Date('2027-01-15T04:30:00Z'), 'Asia/Kolkata') === '2027-01-15T10:00:00' && I.localDateTimeString(new Date('2027-01-15T04:30:00Z'), 'UTC') === '2027-01-15T04:30:00', 'localDateTimeString formats wall-clock time in the chosen timezone');
-  ok(gEvent.description.includes('Interviewer: Priya <priya@example.com>') && gEvent.description.includes('Candidate: Jane Doe <jane@example.com>'), 'Google event description includes both participants');
+  ok(gEvent.description.includes('Interviewer: Priya (Engineering Manager) <priya@example.com>') && gEvent.description.includes('Candidate: Jane Doe <jane@example.com>'), 'Google event description includes both participants and interviewer role');
   const organizerEvent = I.buildGoogleCalendarEvent(Object.assign({}, parsedInput, { interviewerEmail: 'hr@example.com' }), 'uid-x', { email: 'hr@example.com', name: 'HR Team' });
   ok(organizerEvent.attendees.length === 1 && organizerEvent.attendees[0].email === 'jane@example.com', 'organizer is not duplicated as an attendee', organizerEvent.attendees);
   ok(I.extractGoogleMeetLink({ hangoutLink: 'https://meet.google.com/abc-defg-hij' }) === 'https://meet.google.com/abc-defg-hij', 'Meet link extracted from hangoutLink');
@@ -289,7 +291,7 @@ const PAYLOAD = {
     ok(r.body.interview && /^https:\/\/meet\.jit\.si\/technical-interview-jane-doe-[a-f0-9]{16}$/.test(r.body.interview.joinUrl), 'response has generated Jitsi link with interview + candidate', r.body.interview);
     ok(r.body.interview.provider === 'jitsi' && r.body.interview.durationMinutes === 45, 'response includes provider and duration');
     ok(r.body.interview.interviewName === 'Technical Interview' && r.body.interview.candidateName === 'Jane Doe', 'response includes interview and candidate names');
-    ok(r.body.interview.interviewerEmail === 'priya@example.com' && r.body.interview.interviewerName === 'Priya', 'response includes interviewer name and email');
+    ok(r.body.interview.interviewerEmail === 'priya@example.com' && r.body.interview.interviewerName === 'Priya' && r.body.interview.interviewerRole === 'Engineering Manager', 'response includes interviewer name, role and email');
     ok(r.body.interview.startUtc === I.zonedLocalToUtc(PAYLOAD.date, '10:00', 'Asia/Kolkata').toISOString(), 'response startUtc matches selected date/time/timezone');
     ok(r.body.email && r.body.email.sent === true && r.body.email.mode === 'brevo' && r.body.email.to === 'jane@example.com', 'response reports candidate invite sent', r.body.email);
     ok(Array.isArray(r.body.emails) && r.body.emails.length === 2 && r.body.emails[1].role === 'interviewer' && r.body.emails[1].to === 'priya@example.com' && r.body.emails[1].sent === true, 'response reports interviewer invite sent too', r.body.emails);
@@ -300,7 +302,7 @@ const PAYLOAD = {
     const payload = calls[0].json;
     ok(payload.sender.email === 'hr@example.com' && payload.sender.name === 'HR Team', 'Brevo sender comes from environment');
     ok(payload.to[0].email === 'jane@example.com' && payload.subject === 'Technical Interview invitation — Backend Engineer', 'candidate recipient and subject set');
-    ok(payload.textContent.includes(r.body.interview.joinUrl) && payload.textContent.includes('45 minutes') && payload.textContent.includes('Interview: Technical Interview') && payload.textContent.includes('priya@example.com'), 'candidate email carries link, interview and interviewer details');
+    ok(payload.textContent.includes(r.body.interview.joinUrl) && payload.textContent.includes('45 minutes') && payload.textContent.includes('Interview: Technical Interview') && payload.textContent.includes('Priya (Engineering Manager) <priya@example.com>'), 'candidate email carries link, interview and interviewer role details');
     ok(Array.isArray(payload.attachment) && payload.attachment.length === 1, 'candidate payload includes one attachment', payload.attachment);
     ok(payload.attachment[0].name === 'interview-Jane-Doe.ics', 'attachment filename is candidate specific', payload.attachment[0].name);
     const icsMail = Buffer.from(payload.attachment[0].content, 'base64').toString('utf8');

@@ -92,7 +92,9 @@
   function genProvider(value) { return value === 'google' ? 'google' : value === 'jitsi' ? 'jitsi' : value; }
 
   var MANUAL_KEY = 'ats.manualInterviews.v1';
+  var INTERVIEWER_KEY = 'ats.interviewers.v1';
   var manualCache = null;
+  var interviewerCache = null;
 
   function loadManual() {
     if (manualCache) return manualCache;
@@ -115,15 +117,162 @@
     } catch (e) {}
   }
 
+  function loadInterviewers() {
+    if (interviewerCache) return interviewerCache;
+    var list = [];
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(INTERVIEWER_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        list = parsed.filter(function (p) { return p && typeof p === 'object' && p.name && p.email; }).map(function (p) {
+          return { id: p.id || ('int-' + p.email), name: String(p.name), role: String(p.role || ''), email: String(p.email) };
+        });
+      }
+    } catch (e) {}
+    interviewerCache = list;
+    return list;
+  }
+
+  function saveInterviewers(list) {
+    interviewerCache = list;
+    try {
+      if (global.localStorage) global.localStorage.setItem(INTERVIEWER_KEY, JSON.stringify(list));
+    } catch (e) {}
+  }
+
+  function newInterviewerId() {
+    return 'int-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function isEmailLoose(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ''));
+  }
+
+  function interviewerByEmail(email) {
+    email = String(email || '').toLowerCase();
+    if (!email) return null;
+    var list = loadInterviewers();
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].email || '').toLowerCase() === email) return list[i];
+    }
+    return null;
+  }
+
+  function interviewerLabel(p) {
+    return (p.name || 'Interviewer') + (p.role ? ' (' + p.role + ')' : '') + ' · ' + p.email;
+  }
+
+  function selectedOptionValue(item, idx) {
+    if (item && item.source === 'single') return 'single';
+    if (item && item.source === 'bulk' && item.id) return 'bulk:' + item.id;
+    return 'selected:' + idx;
+  }
+
+  function findSelectedByValue(value, list) {
+    var arr = list || selectedCandidates();
+    for (var i = 0; i < arr.length; i++) {
+      if (selectedOptionValue(arr[i], i) === value) return arr[i];
+    }
+    return null;
+  }
+
+  function savedPickerState() {
+    var list = loadInterviewers();
+    var btn = $('#btnAddInterview');
+    var hint = $('#manualPickerHint');
+    var sel = $('#manualInterviewerSelect');
+    if (sel) sel.disabled = !list.length;
+    if (btn) btn.disabled = !list.length;
+    if (hint) {
+      hint.textContent = list.length
+        ? 'Pick a candidate and a saved interviewer, then schedule. The next dialog lets you confirm the round, time, and details.'
+        : 'Add an interviewer first, then choose a candidate to schedule.';
+    }
+  }
+
+  function renderInterviewerSelect() {
+    var select = $('#manualInterviewerSelect');
+    if (!select) return;
+    var list = loadInterviewers();
+    var current = select.value;
+    if (!list.length) {
+      select.innerHTML = '<option value="">Add an interviewer first</option>';
+      select.disabled = true;
+    } else {
+      select.disabled = false;
+      select.innerHTML = list.map(function (p) {
+        return '<option value="' + esc(p.id) + '">' + esc(interviewerLabel(p)) + '</option>';
+      }).join('');
+      var keep = false;
+      for (var i = 0; i < list.length; i++) if (list[i].id === current) keep = true;
+      select.value = keep ? current : list[0].id;
+    }
+    savedPickerState();
+  }
+
+  function renderInterviewers() {
+    var host = $('#interviewerList');
+    var list = loadInterviewers();
+    var count = $('#interviewerCount');
+    if (count) count.textContent = list.length + ' saved';
+    if (!host) { renderInterviewerSelect(); return; }
+    if (!list.length) {
+      host.innerHTML = '<div class="iv-person-empty" data-interviewer-empty="1">No interviewers saved yet. Add a name, role, and email above.</div>';
+    } else {
+      host.innerHTML = '<div class="iv-person-list">' + list.map(function (p, index) {
+        return '<article class="iv-person-card" data-interviewer-index="' + index + '">'
+          + '<div class="iv-person-copy"><h4>' + esc(p.name) + '</h4>'
+          + '<p class="muted small">' + esc(p.role || 'Interviewer') + ' · ' + esc(p.email) + '</p></div>'
+          + '<button class="ghost" type="button" data-interviewer-act="remove">Remove</button></article>';
+      }).join('') + '</div>';
+    }
+    renderInterviewerSelect();
+  }
+
+  function syncManualCandidateFields() {
+    var select = $('#manualCandidateSelect');
+    var manual = !!select && select.value === 'manual';
+    ['manualCandidateNameWrap', 'manualCandidateEmailWrap', 'manualCandidateRoleWrap'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = !manual;
+    });
+  }
+
+  function renderCandidateSelect() {
+    var select = $('#manualCandidateSelect');
+    if (!select) return;
+    var current = select.value;
+    var list = selectedCandidates();
+    var html = '<option value="">Choose a candidate…</option>';
+    list.forEach(function (item, idx) {
+      var source = item.source === 'single' ? 'Single check' : 'Bulk screen';
+      var email = item.email ? ' — ' + item.email : '';
+      html += '<option value="' + esc(selectedOptionValue(item, idx)) + '">' + esc((item.name || 'Candidate') + email + ' · ' + source) + '</option>';
+    });
+    html += '<option value="manual">Enter candidate manually</option>';
+    select.innerHTML = html;
+    var keep = current === 'manual' || !!findSelectedByValue(current, list);
+    select.value = keep ? current : '';
+    syncManualCandidateFields();
+  }
+
+  function setInterviewerStatus(message, ok) {
+    var el = $('#interviewerFormStatus');
+    if (!el) return;
+    el.textContent = message || '';
+    el.className = 'iv-inline-status' + (message ? (ok ? ' ok' : ' bad') : '');
+  }
+
   function manualCardHtml(iv, index) {
     var provider = providerLabel(iv.provider);
     var interviewer = iv.interviewerName || iv.interviewerEmail
       ? '<p class="muted small">' + esc(provider) + ' · Interviewer: ' + esc(iv.interviewerName || 'Interviewer')
+        + (iv.interviewerRole ? ' (' + esc(iv.interviewerRole) + ')' : '')
         + (iv.interviewerEmail ? ' · ' + esc(iv.interviewerEmail) : '') + '</p>'
       : '<p class="muted small">' + esc(provider) + '</p>';
     return '<article class="iv-cand-card" data-manual-index="' + index + '" data-manual-card="1">'
       + '<div class="iv-cand-head"><div class="iv-cand-copy">'
-      + '<span class="iv-cand-kicker">Manual add · ' + esc(provider) + '</span>'
+      + '<span class="iv-cand-kicker">Manual schedule · ' + esc(provider) + '</span>'
       + '<h3>' + esc(iv.candidateName || 'Candidate') + '</h3>'
       + '<p class="muted small">' + esc(iv.candidateEmail || '') + ' · ' + esc(iv.role || 'the advertised role') + '</p>'
       + '</div></div>'
@@ -141,11 +290,7 @@
       + '</div></article>';
   }
 
-  function renderManual() {
-    var root = $('#view-add-interview');
-    if (!root) return;
-    var config = $('#manualConfigStatus');
-    if (config) config.innerHTML = configStatusHtml();
+  function renderAddedInterviews() {
     var list = loadManual();
     var count = $('#manualCount');
     if (count) count.textContent = list.length + ' added';
@@ -159,17 +304,57 @@
         + '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M12 13v5M9.5 15.5h5"/></svg>'
         + '</span>'
         + '<h3>No interviews added yet</h3>'
-        + '<p class="muted">Click <strong>Add interview</strong> to schedule a candidate directly without running Single check or Bulk screen first. Both the candidate and interviewer receive the meeting link and calendar invitation.</p>'
+        + '<p class="muted">Add an interviewer, choose a candidate, and click <strong>Schedule interview</strong>. Both the candidate and interviewer receive the meeting link and calendar invitation.</p>'
         + '</div>';
       return;
     }
     host.innerHTML = '<div class="iv-cand-list">' + list.map(manualCardHtml).join('') + '</div>';
   }
 
+  function renderManual() {
+    var root = $('#view-add-interview');
+    if (!root) return;
+    var config = $('#manualConfigStatus');
+    if (config) config.innerHTML = configStatusHtml();
+    renderInterviewers();
+    renderCandidateSelect();
+    renderAddedInterviews();
+  }
+
+  function saveManualEntry(existingEntry, iv) {
+    var list = loadManual().slice();
+    var replaced = false;
+    if (existingEntry) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] === existingEntry || (existingEntry.id && list[i].id === existingEntry.id && list[i].joinUrl === existingEntry.joinUrl)) {
+          list[i] = iv;
+          replaced = true;
+          break;
+        }
+      }
+    }
+    if (!replaced) list.unshift(iv);
+    saveManual(list);
+    renderAddedInterviews();
+  }
+
+  function resetManualPicker() {
+    var select = $('#manualCandidateSelect');
+    if (select) select.value = '';
+    ['manualCandidateName', 'manualCandidateEmail', 'manualCandidateRole'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    syncManualCandidateFields();
+    var err = $('#manualPickerError');
+    if (err) { err.hidden = true; err.innerHTML = ''; }
+  }
+
   function openManualInterview(existing) {
     var B = global.ATS_BULK;
     if (!B || typeof B.openScheduleInterview !== 'function') return;
     var entry = existing && existing.joinUrl ? existing : null;
+    var profile = entry && entry.interviewerEmail ? interviewerByEmail(entry.interviewerEmail) : null;
     var candidate = {
       name: entry ? (entry.candidateName || '') : '',
       email: entry ? (entry.candidateEmail || '') : '',
@@ -178,22 +363,72 @@
     var opts = {
       role: entry ? (entry.role || '') : '',
       interviewName: entry ? (entry.interviewName || 'Interview') : 'Interview',
+      interviewerId: profile ? profile.id : '',
       render: false,
       onScheduled: function (iv) {
-        var list = loadManual().slice();
-        var replaced = false;
-        if (entry) {
-          for (var i = 0; i < list.length; i++) {
-            if (list[i] === entry || (entry.id && list[i].id === entry.id && list[i].joinUrl === entry.joinUrl)) {
-              list[i] = iv;
-              replaced = true;
-              break;
-            }
-          }
-        }
-        if (!replaced) list.unshift(iv);
+        saveManualEntry(entry, iv);
         entry = iv;
-        saveManual(list);
+      }
+    };
+    B.openScheduleInterview(candidate, opts);
+  }
+
+  function openPickedInterview() {
+    var B = global.ATS_BULK;
+    if (!B || typeof B.openScheduleInterview !== 'function') return;
+    var errEl = $('#manualPickerError');
+    function fail(message, focusEl) {
+      if (errEl) {
+        errEl.hidden = false;
+        errEl.innerHTML = '<div class="issue high" role="alert"><span class="dot"></span><div><h5>Could not open schedule dialog</h5><p>' + esc(message) + '</p></div></div>';
+        errEl.scrollIntoView({ block: 'nearest' });
+      }
+      if (focusEl && focusEl.focus) focusEl.focus();
+    }
+    if (errEl) { errEl.hidden = true; errEl.innerHTML = ''; }
+    var list = loadInterviewers();
+    if (!list.length) { fail('Add an interviewer first.'); return; }
+    var ivSelect = $('#manualInterviewerSelect');
+    var interviewerId = ivSelect ? ivSelect.value : '';
+    var interviewer = null;
+    for (var i = 0; i < list.length; i++) if (list[i].id === interviewerId) interviewer = list[i];
+    if (!interviewer) interviewer = list[0];
+    var candSelect = $('#manualCandidateSelect');
+    var value = candSelect ? candSelect.value : '';
+    if (!value) { fail('Choose a candidate to schedule.', candSelect); return; }
+    var item = null;
+    var candidate = null;
+    var role = '';
+    if (value === 'manual') {
+      var nameEl = $('#manualCandidateName');
+      var emailEl = $('#manualCandidateEmail');
+      var roleEl = $('#manualCandidateRole');
+      var name = nameEl ? nameEl.value.trim() : '';
+      var email = emailEl ? emailEl.value.trim() : '';
+      role = roleEl ? roleEl.value.trim() : '';
+      if (!name) { fail('Enter the candidate name.', nameEl); return; }
+      if (!isEmailLoose(email)) { fail('Enter a valid candidate email address.', emailEl); return; }
+      candidate = { name: name, email: email, interview: null };
+    } else {
+      item = findSelectedByValue(value, selectedCandidates());
+      if (!item) { fail('That candidate is no longer in the Selected list. Choose another candidate.', candSelect); return; }
+      candidate = item.candidate || { name: item.name || '', email: item.email || '', interview: item.interview || null };
+      role = item.role || '';
+      if (!candidate.email) { fail('This candidate has no email address. Choose another candidate or enter the candidate manually.', candSelect); return; }
+    }
+    var sourceItem = item;
+    var opts = {
+      source: item ? item.source : '',
+      role: role,
+      interviewName: (item && item.interview && item.interview.interviewName) || 'Interview',
+      interview: item ? (item.interview || null) : null,
+      interviewerId: interviewer.id,
+      render: false,
+      onScheduled: function (iv) {
+        if (sourceItem && sourceItem.source === 'single' && E && typeof E.updateSingleInterview === 'function') E.updateSingleInterview(iv);
+        if (sourceItem && sourceItem.source === 'bulk' && B && typeof B.refresh === 'function') B.refresh();
+        saveManualEntry(null, iv);
+        resetManualPicker();
         renderManual();
       }
     };
@@ -223,7 +458,7 @@
         + '<p>' + esc(whenText(iv)) + ' · ' + esc(iv.durationMinutes) + ' minutes</p>'
         + '<p class="muted small">' + esc(providerLabel(iv.provider))
         + (iv.interviewerName || iv.interviewerEmail
-          ? ' · Interviewer: ' + esc(iv.interviewerName || 'Interviewer') + (iv.interviewerEmail ? ' · ' + esc(iv.interviewerEmail) : '')
+          ? ' · Interviewer: ' + esc(iv.interviewerName || 'Interviewer') + (iv.interviewerRole ? ' (' + esc(iv.interviewerRole) + ')' : '') + (iv.interviewerEmail ? ' · ' + esc(iv.interviewerEmail) : '')
           : '') + '</p>'
         + '<div class="iv-link-row">'
         + '<input class="inp iv-cand-link" readonly value="' + esc(iv.joinUrl) + '" aria-label="Meeting link">'
@@ -320,7 +555,73 @@
     var bulkBtn = $('#btnGoBulk');
     if (bulkBtn) bulkBtn.addEventListener('click', function () { if (global.ATS_SHOW_VIEW) global.ATS_SHOW_VIEW('bulk'); });
     var addBtn = $('#btnAddInterview');
-    if (addBtn) addBtn.addEventListener('click', function () { openManualInterview(null); });
+    if (addBtn) addBtn.addEventListener('click', function () { openPickedInterview(); });
+    var interviewerForm = $('#interviewerForm');
+    if (interviewerForm) {
+      interviewerForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var nameEl = $('#interviewerName');
+        var roleEl = $('#interviewerRole');
+        var emailEl = $('#interviewerEmail');
+        var name = nameEl ? nameEl.value.trim() : '';
+        var role = roleEl ? roleEl.value.trim() : '';
+        var email = (emailEl ? emailEl.value.trim() : '').toLowerCase();
+        if (!name) { setInterviewerStatus('Enter the interviewer name.', false); if (nameEl) nameEl.focus(); return; }
+        if (!role) { setInterviewerStatus('Enter the interviewer role.', false); if (roleEl) roleEl.focus(); return; }
+        if (!isEmailLoose(email)) { setInterviewerStatus('Enter a valid interviewer email address.', false); if (emailEl) emailEl.focus(); return; }
+        var list = loadInterviewers().slice();
+        var existingIndex = -1;
+        for (var i = 0; i < list.length; i++) {
+          if (String(list[i].email || '').toLowerCase() === email.toLowerCase()) { existingIndex = i; break; }
+        }
+        var entry = {
+          id: existingIndex >= 0 ? list[existingIndex].id : newInterviewerId(),
+          name: name,
+          role: role,
+          email: email
+        };
+        if (existingIndex >= 0) list[existingIndex] = entry;
+        else list.unshift(entry);
+        saveInterviewers(list);
+        renderInterviewers();
+        var select = $('#manualInterviewerSelect');
+        if (select) select.value = entry.id;
+        savedPickerState();
+        interviewerForm.reset();
+        setInterviewerStatus(existingIndex >= 0 ? 'Interviewer updated. Choose a candidate to schedule.' : 'Interviewer added. Choose a candidate to schedule.', true);
+      });
+    }
+    var interviewerHost = $('#interviewerList');
+    if (interviewerHost) {
+      interviewerHost.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('button[data-interviewer-act="remove"]') : null;
+        if (!btn) return;
+        var card = btn.closest('[data-interviewer-index]');
+        if (!card) return;
+        var index = Number(card.getAttribute('data-interviewer-index'));
+        var list = loadInterviewers().slice();
+        if (index < 0 || index >= list.length) return;
+        list.splice(index, 1);
+        saveInterviewers(list);
+        renderInterviewers();
+        setInterviewerStatus('Interviewer removed.', true);
+      });
+    }
+    var candidateSelect = $('#manualCandidateSelect');
+    if (candidateSelect) {
+      candidateSelect.addEventListener('change', function () {
+        syncManualCandidateFields();
+        var err = $('#manualPickerError');
+        if (err) { err.hidden = true; err.innerHTML = ''; }
+      });
+    }
+    var interviewerSelect = $('#manualInterviewerSelect');
+    if (interviewerSelect) {
+      interviewerSelect.addEventListener('change', function () {
+        var err = $('#manualPickerError');
+        if (err) { err.hidden = true; err.innerHTML = ''; }
+      });
+    }
     var manualHost = $('#manualInterviewList');
     if (manualHost) {
       manualHost.addEventListener('click', function (e) {
@@ -342,7 +643,7 @@
           var next = list.slice();
           next.splice(index, 1);
           saveManual(next);
-          renderManual();
+          renderAddedInterviews();
         }
       });
     }
@@ -377,6 +678,7 @@
       else render();
     },
     getSelected: selectedCandidates,
-    getManualInterviews: loadManual
+    getManualInterviews: loadManual,
+    getInterviewers: loadInterviewers
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -343,7 +343,7 @@ function buildIcs(opts) {
       'Role: ' + (opts.role || 'the advertised role'),
       'Candidate: ' + (opts.candidateName || 'Candidate') + (opts.candidateEmail ? ' <' + opts.candidateEmail + '>' : ''),
       (opts.interviewerName || opts.interviewerEmail)
-        ? 'Interviewer: ' + (opts.interviewerName || 'Interviewer') + (opts.interviewerEmail ? ' <' + opts.interviewerEmail + '>' : '')
+        ? 'Interviewer: ' + (opts.interviewerName || 'Interviewer') + (opts.interviewerRole ? ' (' + opts.interviewerRole + ')' : '') + (opts.interviewerEmail ? ' <' + opts.interviewerEmail + '>' : '')
         : '',
       'Meeting link: ' + opts.joinUrl,
       opts.notes ? 'Notes:\n' + opts.notes : ''
@@ -388,7 +388,7 @@ function buildInvite(opts) {
     'When: ' + whenText,
     'Duration: ' + opts.durationMinutes + ' minutes',
     (opts.interviewerName || opts.interviewerEmail)
-      ? 'Interviewer: ' + (opts.interviewerName || 'Interviewer') + (opts.interviewerEmail ? ' <' + opts.interviewerEmail + '>' : '')
+      ? 'Interviewer: ' + (opts.interviewerName || 'Interviewer') + (opts.interviewerRole ? ' (' + opts.interviewerRole + ')' : '') + (opts.interviewerEmail ? ' <' + opts.interviewerEmail + '>' : '')
       : '',
     'Meeting link: ' + opts.joinUrl
   ];
@@ -480,7 +480,7 @@ function buildGoogleCalendarEvent(input, uid, sender) {
     'Interview: ' + input.interviewName,
     'Role: ' + input.role,
     'Candidate: ' + input.candidateName + ' <' + input.candidateEmail + '>',
-    'Interviewer: ' + (input.interviewerName || 'Interviewer') + ' <' + input.interviewerEmail + '>',
+    'Interviewer: ' + (input.interviewerName || 'Interviewer') + (input.interviewerRole ? ' (' + input.interviewerRole + ')' : '') + ' <' + input.interviewerEmail + '>',
     input.notes ? 'Notes:\n' + input.notes : ''
   ].filter(Boolean).join('\n');
   return {
@@ -616,6 +616,7 @@ function validatePayload(body) {
     interviewName: cleanLine(b.interviewName, 120) || 'Interview',
     role: cleanLine(b.role, 160) || 'the advertised role',
     interviewerName: cleanLine(b.interviewerName, 120) || 'Interviewer',
+    interviewerRole: cleanLine(b.interviewerRole, 120),
     company: cleanLine(b.company, 160),
     notes: cleanText(b.notes, 2000)
   };
@@ -762,6 +763,7 @@ async function handler(req, res) {
     interviewName: input.interviewName,
     role: input.role,
     interviewerName: input.interviewerName,
+    interviewerRole: input.interviewerRole,
     interviewerEmail: input.interviewerEmail,
     notes: input.notes,
     organizerEmail: sender.email,
@@ -775,6 +777,7 @@ async function handler(req, res) {
     timezone: input.timezone,
     durationMinutes: input.durationMinutes,
     interviewerName: input.interviewerName,
+    interviewerRole: input.interviewerRole,
     interviewerEmail: input.interviewerEmail,
     joinUrl: link.joinUrl,
     notes: input.notes,
@@ -817,6 +820,7 @@ async function handler(req, res) {
     candidateName: input.candidateName,
     candidateEmail: input.candidateEmail,
     interviewerName: input.interviewerName,
+    interviewerRole: input.interviewerRole,
     interviewerEmail: input.interviewerEmail,
     interviewName: input.interviewName,
     role: input.role,

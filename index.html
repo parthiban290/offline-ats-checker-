@@ -24,11 +24,11 @@
 <div class="app-shell">
 <aside class="viewtabs" role="tablist" aria-label="Workspace views" aria-orientation="vertical">
   <span class="sidebar-label">Workspace</span>
-  <button class="vtab active" data-view="single" data-num="01" role="tab" type="button">Single check</button>
-  <button class="vtab" data-view="bulk" data-num="02" role="tab" type="button">Bulk screen &amp; email</button>
-  <button class="vtab" data-view="interviews" data-num="03" role="tab" type="button">Interview scheduler</button>
-  <button class="vtab" data-view="add-interview" data-num="04" role="tab" type="button">Add interview</button>
-  <span class="sidebar-note">Screen, schedule, or add an interview manually.</span>
+  <button class="vtab active" data-view="single" role="tab" type="button">Single check</button>
+  <button class="vtab" data-view="bulk" role="tab" type="button">Bulk screen &amp; email</button>
+  <button class="vtab" data-view="interviews" role="tab" type="button">Interview scheduler</button>
+  <button class="vtab" data-view="add-interview" role="tab" type="button">Add interviewer</button>
+  <span class="sidebar-note">Add interviewers, then schedule a candidate with one of them.</span>
 </aside>
 
 <main class="view-stage">
@@ -38,13 +38,13 @@
 
   <section class="panel input-panel" id="inputPanel">
     <div class="panel-head">
-      <h2><span class="step">01</span> Job description</h2>
+      <h2>Job description</h2>
       <span class="muted small" id="jdCount">0 words</span>
     </div>
     <textarea id="jd" spellcheck="false" placeholder="Paste the full job posting here — responsibilities, requirements, and the 'nice to have' list."></textarea>
 
     <div class="panel-head mt">
-      <h2><span class="step">02</span> Resume</h2>
+      <h2>Resume</h2>
       <span class="muted small">PDF · DOCX · TXT</span>
     </div>
 
@@ -100,12 +100,12 @@
   <div class="rail">
     <section class="panel" id="bulkSetup">
       <div class="panel-head">
-        <h2><span class="step">01</span> Job description</h2>
+        <h2>Job description</h2>
       </div>
       <textarea id="bulkJd" spellcheck="false" placeholder="Paste the job posting — every resume in the ZIP is analyzed by AI against this."></textarea>
 
       <div class="panel-head mt">
-        <h2><span class="step">02</span> Resumes zip</h2>
+        <h2>Resumes zip</h2>
         <span class="muted small">PDF · DOCX · TXT</span>
       </div>
 
@@ -196,7 +196,7 @@
 <div class="layout interviews-layout" id="view-interviews" hidden>
   <section class="panel iv-rail">
     <div class="panel-head">
-      <h2><span class="step">01</span> Interview scheduler</h2>
+      <h2>Interview scheduler</h2>
     </div>
     <div class="iv-rail-stats" id="ivStats"></div>
     <div id="ivConfigStatus" class="iv-config-status" aria-live="polite"></div>
@@ -209,31 +209,62 @@
   </section>
   <section class="panel" id="interviewListPanel">
     <div class="panel-head">
-      <h2><span class="step">02</span> Selected candidates</h2>
+      <h2>Selected candidates</h2>
       <span class="muted small" id="ivCount">0 selected</span>
     </div>
     <div id="ivSchedulerList"></div>
   </section>
 </div>
 
-<!-- ============================ ADD INTERVIEW ============================ -->
+<!-- ============================ ADD INTERVIEWER ============================ -->
 <div class="layout add-interview-layout" id="view-add-interview" hidden>
   <section class="panel iv-rail">
     <div class="panel-head">
-      <h2><span class="step">01</span> Add interview</h2>
+      <h2>Add interviewer</h2>
     </div>
-    <p class="muted small">Schedule an interview manually for any candidate, even if they were not screened in Single check or Bulk screen.</p>
-    <button class="primary" id="btnAddInterview" type="button">Add interview</button>
+    <p class="muted small">Save an interviewer's name, role, and email. Saved interviewers can be selected when scheduling any candidate.</p>
+    <form id="interviewerForm" class="iv-person-form" novalidate>
+      <label class="note">Interviewer name<input class="inp" id="interviewerName" type="text" maxlength="120" placeholder="e.g. Priya Sharma" required></label>
+      <label class="note">Role<input class="inp" id="interviewerRole" type="text" maxlength="120" placeholder="e.g. Engineering Manager" required></label>
+      <label class="note">Email<input class="inp" id="interviewerEmail" type="email" maxlength="254" placeholder="priya@company.com" required></label>
+      <div id="interviewerFormStatus" class="iv-inline-status" aria-live="polite"></div>
+      <button class="primary" id="btnAddInterviewer" type="submit">Add interviewer</button>
+    </form>
+    <div class="panel-head mt">
+      <h2>Saved interviewers</h2>
+      <span class="muted small" id="interviewerCount">0 saved</span>
+    </div>
+    <div id="interviewerList"></div>
     <div id="manualConfigStatus" class="iv-config-status" aria-live="polite" style="margin-top:14px"></div>
-    <p class="muted tiny" style="margin-top:12px">Uses the same meeting link, dual email invitation, .ics attachment, and optional Supabase save as the scheduler. Added interviews stay in this browser until removed.</p>
+    <p class="muted tiny" style="margin-top:12px">Saved interviewers stay in this browser. Meeting links, dual invite emails, .ics attachments, and optional Supabase saving work the same as the scheduler.</p>
   </section>
-  <section class="panel" id="manualInterviewPanel">
-    <div class="panel-head">
-      <h2><span class="step">02</span> Added interviews</h2>
-      <span class="muted small" id="manualCount">0 added</span>
-    </div>
-    <div id="manualInterviewList"></div>
-  </section>
+
+  <div class="add-interview-side">
+    <section class="panel" id="manualSchedulePanel">
+      <div class="panel-head">
+        <h2>Select candidate &amp; interviewer</h2>
+      </div>
+      <p class="muted small">Choose a Selected candidate from Single check or Bulk screen, or enter a candidate manually. Then pick a saved interviewer and schedule.</p>
+      <div class="iv-grid">
+        <label class="note full">Candidate<select class="inp" id="manualCandidateSelect"><option value="">Choose a candidate…</option></select></label>
+        <label class="note full" id="manualCandidateNameWrap" hidden>Candidate name<input class="inp" id="manualCandidateName" type="text" maxlength="120" placeholder="Candidate name"></label>
+        <label class="note" id="manualCandidateEmailWrap" hidden>Candidate email<input class="inp" id="manualCandidateEmail" type="email" maxlength="254" placeholder="candidate@example.com"></label>
+        <label class="note" id="manualCandidateRoleWrap" hidden>Role / position<input class="inp" id="manualCandidateRole" type="text" maxlength="160" placeholder="e.g. Backend Engineer"></label>
+        <label class="note full">Interviewer<select class="inp" id="manualInterviewerSelect"></select></label>
+      </div>
+      <p class="muted tiny" id="manualPickerHint">Add an interviewer first, then choose a candidate to schedule.</p>
+      <div id="manualPickerError" class="iv-inline-error" hidden></div>
+      <button class="primary" id="btnAddInterview" type="button">Schedule interview</button>
+    </section>
+
+    <section class="panel" id="manualInterviewPanel">
+      <div class="panel-head">
+        <h2>Added interviews</h2>
+        <span class="muted small" id="manualCount">0 added</span>
+      </div>
+      <div id="manualInterviewList"></div>
+    </section>
+  </div>
 </div>
 
 </main>

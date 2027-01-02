@@ -396,30 +396,50 @@ test('interviews.js lists Selected candidates only and wires scheduling', () => 
   assert.ok(!/threshold/.test(ivSrc));
 });
 
-test('workspace sidebar has four views and an Add interview section', () => {
+test('workspace sidebar has four compact views and an Add interviewer section', () => {
   assert.ok(/<aside class="viewtabs"/.test(htmlSrc));
   assert.ok(htmlSrc.includes('data-view="single"'));
   assert.ok(htmlSrc.includes('data-view="bulk"'));
   assert.ok(htmlSrc.includes('data-view="interviews"'));
-  assert.ok(htmlSrc.includes('data-view="add-interview"'));
+  assert.ok(htmlSrc.includes('data-view="add-interview" role="tab" type="button">Add interviewer</button>'));
+  assert.ok(!/data-num/.test(htmlSrc), 'sidebar step numbers are removed');
+  assert.ok(!htmlSrc.includes('class="step"'), 'heading step numbers are removed');
   assert.ok(htmlSrc.includes('id="view-add-interview"'));
+  assert.ok(htmlSrc.includes('id="interviewerForm"'));
+  assert.ok(htmlSrc.includes('id="interviewerName"'));
+  assert.ok(htmlSrc.includes('id="interviewerRole"'));
+  assert.ok(htmlSrc.includes('id="interviewerEmail"'));
+  assert.ok(htmlSrc.includes('id="interviewerList"'));
+  assert.ok(htmlSrc.includes('id="manualCandidateSelect"'));
+  assert.ok(htmlSrc.includes('id="manualInterviewerSelect"'));
   assert.ok(htmlSrc.includes('id="btnAddInterview"'));
   assert.ok(htmlSrc.includes('id="manualInterviewList"'));
   assert.ok(htmlSrc.includes('id="manualConfigStatus"'));
+  assert.ok(ivSrc.includes('openPickedInterview'));
   assert.ok(ivSrc.includes('openManualInterview'));
-  assert.ok(ivSrc.includes('renderManual'));
+  assert.ok(ivSrc.includes('renderInterviewers'));
+  assert.ok(ivSrc.includes('renderCandidateSelect'));
+  assert.ok(ivSrc.includes('getInterviewers: loadInterviewers'));
+  assert.ok(ivSrc.includes("ats.interviewers.v1"));
   assert.ok(ivSrc.includes("ats.manualInterviews.v1"));
   assert.ok(ivSrc.includes('data-manual-act="schedule"'));
   assert.ok(ivSrc.includes('data-manual-act="remove"'));
   assert.ok(appSrc.includes("name === 'add-interview'"));
   assert.ok(appSrc.includes("addView.hidden = name !== 'add-interview'"));
   assert.ok(cssSrc.includes('.app-shell'));
-  assert.ok(/grid-template-columns: 220px minmax\(0, 1fr\)/.test(cssSrc));
+  assert.ok(/grid-template-columns: 284px minmax\(0, 1fr\)/.test(cssSrc));
   assert.ok(cssSrc.includes('flex-direction: column'));
+  assert.ok(cssSrc.includes('#view-add-interview .iv-rail { position: static; }'));
 });
 
 test('interview scheduler supports Google Meet, dual invites, interview types, and Supabase status', () => {
   assert.ok(bulkSrc.includes('id="ivInterviewerEmail"'));
+  assert.ok(bulkSrc.includes('id="ivInterviewerRole"'));
+  assert.ok(bulkSrc.includes('id="ivInterviewerSelect"'));
+  assert.ok(bulkSrc.includes('getInterviewers'));
+  assert.ok(bulkSrc.includes('interviewerRole: interviewerRole'));
+  assert.ok(read('api/interview.js').includes('interviewerRole: cleanLine(b.interviewerRole, 120)'));
+  assert.ok(read('api/interview.js').includes('interviewerRole: input.interviewerRole'));
   assert.ok(bulkSrc.includes('type="email" maxlength="254"'));
   assert.ok(bulkSrc.includes('id="ivProvider"'));
   assert.ok(bulkSrc.includes('meetingProvider: meetingProvider'));

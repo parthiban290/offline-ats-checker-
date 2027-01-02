@@ -157,25 +157,26 @@ button, summary, input[type="checkbox"], input[type="range"] { -webkit-tap-highl
 /* ---------------- workspace sidebar navigation ---------------- */
 .app-shell {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 284px minmax(0, 1fr);
   align-items: start;
 }
 .view-stage { min-width: 0; }
 .viewtabs {
   position: sticky;
-  top: 64px;
+  top: 84px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
-  width: 220px;
-  height: calc(100vh - 64px);
-  margin: 0;
-  padding: 20px 12px;
-  border-right: 1px solid var(--line);
+  width: auto;
+  height: auto;
+  margin: 20px 16px;
+  padding: 14px 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   background: #fff;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 .sidebar-label {
   margin: 0 10px 8px;
@@ -185,8 +186,8 @@ button, summary, input[type="checkbox"], input[type="range"] { -webkit-tap-highl
   text-transform: uppercase;
 }
 .sidebar-note {
-  margin: auto 10px 4px;
-  padding-top: 18px;
+  margin: 10px 10px 2px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
   color: var(--ink-faint);
   font-size: 11.5px;
@@ -195,9 +196,8 @@ button, summary, input[type="checkbox"], input[type="range"] { -webkit-tap-highl
 .vtab {
   display: flex;
   align-items: center;
-  gap: 9px;
   width: 100%;
-  min-height: 44px;
+  min-height: 42px;
   padding: 10px 12px;
   border: 0;
   border-radius: 8px;
@@ -209,16 +209,8 @@ button, summary, input[type="checkbox"], input[type="range"] { -webkit-tap-highl
   white-space: normal;
   transition: color .15s, box-shadow .15s, background .15s;
 }
-.vtab::before {
-  content: attr(data-num);
-  flex: none;
-  color: #5f6c65;
-  font: 500 10px/1 var(--mono);
-  letter-spacing: .03em;
-}
 .vtab:hover { color: var(--ink); background: var(--subtle); }
 .vtab.active { color: var(--brand-dark); background: var(--brand-soft); box-shadow: inset 3px 0 0 var(--brand); }
-.vtab.active::before { color: var(--brand); }
 
 /* ---------------- layouts and panels ---------------- */
 .layout {
@@ -231,7 +223,9 @@ button, summary, input[type="checkbox"], input[type="range"] { -webkit-tap-highl
   padding: 24px 28px 32px;
 }
 .layout > * { min-width: 0; }
-@media (max-width: 980px) {
+.add-interview-layout { grid-template-columns: minmax(360px, 430px) minmax(0, 1fr); }
+#view-add-interview .iv-rail { position: static; }
+@media (max-width: 1040px) {
   .layout { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 18px; }
 }
 
@@ -278,19 +272,6 @@ button, summary, input[type="checkbox"], input[type="range"] { -webkit-tap-highl
   text-transform: uppercase;
   white-space: nowrap;
 }
-.step {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 25px;
-  height: 22px;
-  border-radius: 5px;
-  background: var(--brand-soft);
-  color: #235344;
-  font: 600 9.5px/1 var(--mono);
-  letter-spacing: .02em;
-}
-
 textarea {
   width: 100%;
   min-height: 160px;
@@ -698,6 +679,32 @@ input[type="range"] { accent-color: var(--brand); }
 }
 .iv-details-card h4 { margin: 0 0 2px; color: var(--ink); font: 700 16px/1.25 var(--display); }
 .iv-details-card p { margin: 0; color: var(--ink-soft); font-size: 12.5px; line-height: 1.55; }
+
+/* ---------------- interviewers and manual scheduling ---------------- */
+.add-interview-side { display: grid; gap: 24px; min-width: 0; }
+.iv-person-form { margin-top: 14px; }
+.iv-person-form .primary { width: 100%; margin-top: 14px; }
+.iv-inline-status { margin-top: 10px; font-size: 12.5px; line-height: 1.45; }
+.iv-inline-status:empty { display: none; }
+.iv-inline-status.ok { color: var(--ok); }
+.iv-inline-status.bad { color: var(--bad); }
+.iv-person-list { display: grid; gap: 8px; }
+.iv-person-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.iv-person-copy { min-width: 0; }
+.iv-person-copy h4 { margin: 0; color: var(--ink); font: 700 14px/1.3 var(--display); }
+.iv-person-copy p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.iv-person-card .ghost { flex: none; min-height: 32px; padding: 6px 10px; font-size: 11.5px; }
+.iv-person-empty { padding: 14px; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--ink-faint); font-size: 12px; line-height: 1.5; text-align: center; }
+#manualSchedulePanel .primary { width: 100%; margin-top: 14px; }
 
 /* ---------------- interview scheduler section ---------------- */
 .iv-rail { position: sticky; top: 84px; }
@@ -1390,8 +1397,7 @@ label.note > .inp { display: block; }
 
 /* ---------------- responsive details ---------------- */
 @media (max-width: 980px) {
-  .topbar,
-  .viewtabs { padding-left: 18px; padding-right: 18px; }
+  .topbar { padding-left: 18px; padding-right: 18px; }
 }
 
 @media (max-width: 900px) {
@@ -1407,11 +1413,14 @@ label.note > .inp { display: block; }
     flex-direction: row;
     align-items: center;
     gap: 4px;
-    width: 100%;
+    width: auto;
     height: auto;
+    margin: 0;
     padding: 8px 14px;
-    border-right: 0;
+    border: 0;
     border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    box-shadow: none;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -1446,6 +1455,7 @@ label.note > .inp { display: block; }
   .brand-sub { display: none; }
   .viewtabs { position: static; gap: 4px; width: 100%; padding: 8px 12px; }
   .vtab { min-height: 40px; padding: 8px 10px; font-size: 12.5px; }
+  .add-interview-side { gap: 16px; }
   .layout { gap: 16px; padding: 16px 12px 20px; }
   .panel { padding: 16px; border-radius: 9px; }
   .panel-head h2 { font-size: 15.5px; }
