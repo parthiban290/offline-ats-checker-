@@ -602,6 +602,30 @@
     return html;
   }
 
+  function roleFromJd(text) {
+    var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(function (l) { return l.length > 3; });
+    var first = lines.length ? lines[0] : '';
+    first = first.replace(/^[#*\-\s]+/, '').split(/[—–|·:]/)[0].trim();
+    return first.slice(0, 70) || 'the advertised role';
+  }
+
+  function renderSingleInterviewCta(interview) {
+    if (interview && interview.joinUrl) {
+      return '<div class="interview-cta is-scheduled" id="singleInterviewCta" data-single-interview="1">'
+        + '<div><h4>Interview scheduled</h4>'
+        + '<p>' + esc(interview.whenText || ((interview.date || '') + ' at ' + (interview.time || '') + ' (' + (interview.timezone || '') + ')'))
+        + ' · ' + esc(interview.durationMinutes) + ' minutes · '
+        + '<a href="' + esc(interview.joinUrl) + '" target="_blank" rel="noopener noreferrer">Open meeting link</a></p></div>'
+        + '<div class="iv-cta-actions"><button class="ghost" id="btnSingleReschedule" type="button">Reschedule interview</button></div>'
+        + '</div>';
+    }
+    return '<div class="interview-cta" id="singleInterviewCta" data-single-interview="1">'
+      + '<div><h4>Ready to interview?</h4>'
+      + '<p>Schedule the interview manually. We generate a unique meeting link and email the invite automatically with a calendar attachment.</p></div>'
+      + '<button class="primary" id="btnSingleSchedule" type="button">Schedule interview</button>'
+      + '</div>';
+  }
+
   function renderSingleTools(data, ctx) {
     var r = normalizeAiData(data);
     var email = guessEmail(ctx && ctx.resumeText);
@@ -617,6 +641,7 @@
       + '</select></label>'
       + '<button class="ghost" id="btnSingleSend" type="button">Send outcome email</button>'
       + '</div>'
+      + (decision === 'select' ? renderSingleInterviewCta(null) : '')
       + '<div class="report-actions">'
       + '<button class="ghost" id="btnCopy" type="button">Copy summary</button>'
       + '<button class="ghost" id="btnDownload" type="button">Download report (.txt)</button>'
@@ -691,6 +716,7 @@
       esc: esc,
       renderAiReview: function (data) { return renderAiReview(data); },
       renderSingleTools: function (data, ctx) { return renderSingleTools(data, ctx); },
+      renderSingleInterviewCta: function (interview) { return renderSingleInterviewCta(interview); },
       reportText: reportText
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = global.__ATS__;
@@ -872,6 +898,33 @@
       }).then(function () {
         btnSingle.disabled = false;
         btnSingle.textContent = old;
+      });
+    });
+
+    wireSingleSchedule(data, ctx);
+  }
+
+  function wireSingleSchedule(data, ctx) {
+    var btn = elAiReview.querySelector('#btnSingleSchedule, #btnSingleReschedule');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var B = global.ATS_BULK;
+      if (!B || !B.openScheduleInterview) { elHint.textContent = 'bulk.js is missing — cannot schedule interviews.'; return; }
+      var toEl = elAiReview.querySelector('#singleTo');
+      var candidate = {
+        name: guessResumeName(ctx.resumeText),
+        email: toEl ? toEl.value.trim() : '',
+        interview: (state.lastAi && state.lastAi.interview) || null
+      };
+      B.openScheduleInterview(candidate, {
+        source: 'single',
+        role: roleFromJd(elJd.value),
+        onScheduled: function (iv) {
+          if (state.lastAi) state.lastAi.interview = iv;
+          var cta = elAiReview.querySelector('#singleInterviewCta');
+          if (cta) cta.outerHTML = renderSingleInterviewCta(iv);
+          wireSingleSchedule(data, ctx);
+        }
       });
     });
   }

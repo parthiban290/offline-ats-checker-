@@ -52,7 +52,7 @@ function sample(overrides) {
 
 test('app.js exports the expected pure helpers', () => {
   ['cleanExtractedText', 'stripPageArtifacts', 'columnSplitX', 'itemsToText', 'groupLines', 'lineToText',
-    'isHeading', 'guessResumeName', 'guessEmail', 'esc', 'renderAiReview', 'renderSingleTools', 'reportText']
+    'isHeading', 'guessResumeName', 'guessEmail', 'esc', 'renderAiReview', 'renderSingleTools', 'renderSingleInterviewCta', 'reportText']
     .forEach((k) => assert.strictEqual(typeof A[k], 'function', k));
 });
 
@@ -276,6 +276,8 @@ test('renderSingleTools renders email + outcome controls from the AI decision', 
   assert.ok(html.includes('id="btnCopy"'));
   assert.ok(html.includes('id="btnDownload"'));
   assert.ok(html.includes('id="btnPrint"'));
+  assert.ok(!html.includes('btnSingleSchedule'), 'rejected candidates do not get a schedule button');
+  assert.ok(!html.includes('singleInterviewCta'));
   assert.ok(!/requirement coverage/i.test(html));
   assert.ok(!/human review required/i.test(html));
 });
@@ -286,6 +288,34 @@ const appSrc = read('app.js');
 const bulkSrc = read('bulk.js');
 const htmlSrc = read('index.html');
 const cssSrc = read('app.css');
+
+
+test('renderSingleTools shows interview scheduling only for selected candidates', () => {
+  const selected = A.renderSingleTools(sample({ decision: 'select' }), {
+    resumeText: 'Priya Ramesh\npriya@example.com\nAnalyst',
+    fileName: 'priya.txt'
+  });
+  assert.ok(selected.includes('id="singleInterviewCta"'));
+  assert.ok(selected.includes('id="btnSingleSchedule"'));
+  assert.ok(selected.includes('Schedule interview'));
+  assert.ok(!selected.includes('Reschedule interview'));
+});
+
+test('renderSingleInterviewCta shows scheduled details and reschedule action', () => {
+  const empty = A.renderSingleInterviewCta(null);
+  assert.ok(empty.includes('id="btnSingleSchedule"'));
+  const html = A.renderSingleInterviewCta({
+    joinUrl: 'https://meet.jit.si/hiring-desk-abc',
+    whenText: 'Monday, January 4, 2027 at 10:00 AM GMT+5:30',
+    durationMinutes: 45,
+    candidateName: 'Priya Ramesh'
+  });
+  assert.ok(html.includes('Interview scheduled'));
+  assert.ok(html.includes('https://meet.jit.si/hiring-desk-abc'));
+  assert.ok(html.includes('45 minutes'));
+  assert.ok(html.includes('id="btnSingleReschedule"'));
+  assert.ok(!html.includes('id="btnSingleSchedule"'));
+});
 
 test('app.js is AI-only and exposes the browser bridge', () => {
   assert.ok(appSrc.includes('global.ATS_APP'));
@@ -309,6 +339,9 @@ test('bulk.js uses AI results only and implements the pending lane + retries', (
   assert.ok(bulkSrc.includes('E.renderAiReview'));
   assert.ok(bulkSrc.includes("'ai_status', 'ai_score', 'ai_grade', 'ai_decision', 'manual_override'"));
   assert.ok(bulkSrc.includes('function sendSingle(decision, to, name, jdText, ai)'));
+  assert.ok(bulkSrc.includes('openScheduleInterview: openScheduleInterview'));
+  assert.ok(bulkSrc.includes("fetch(API + '/api/interview'"));
+  assert.ok(bulkSrc.includes("data-act=\"schedule\""));
   assert.ok(bulkSrc.includes('candidate.ai = { status: \'done\', score: ai.review.score, decision: decision }'));
   assert.ok(!/ATS_ENGINE|localScore|moveAuto|\bthreshold\b/.test(bulkSrc));
 });
@@ -349,7 +382,7 @@ test('obsolete local assets and tests were removed', () => {
 
 test('package.json runs client + API tests', () => {
   const pkg = JSON.parse(read('package.json'));
-  assert.strictEqual(pkg.scripts.test, 'node test/client.test.js && node test/analyze.test.js');
+  assert.strictEqual(pkg.scripts.test, 'node test/client.test.js && node test/analyze.test.js && node test/interview.test.js');
   assert.ok(!/Offline ATS/i.test(pkg.description));
 });
 

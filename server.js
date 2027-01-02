@@ -12,6 +12,8 @@ const fs = require('fs');
 const path = require('path');
 const analyzeHandler = require('./api/analyze.js');
 const analyzeInternals = analyzeHandler._internals;
+const interviewHandler = require('./api/interview.js');
+const interviewInternals = interviewHandler._internals;
 
 const ROOT = __dirname;
 const HOST = '127.0.0.1';
@@ -254,12 +256,14 @@ const server = http.createServer(async (req, res) => {
         : !nodemailer ? 'nodemailer is not installed — run "npm install" in this folder'
           : (!SMTP.host || !SMTP.user || !SMTP.pass) ? 'Add BREVO_API_KEY (recommended) or SMTP_HOST/USER/PASS to .env'
             : 'Ready',
-      ai: analyzeInternals.publicAiStatus(ENV)
+      ai: analyzeInternals.publicAiStatus(ENV),
+      meeting: interviewInternals.meetingStatus(ENV)
     });
   }
   if (p === '/api/verify' && req.method === 'GET') return handleVerify(req, res);
   if (p === '/api/send' && req.method === 'POST') return handleSend(req, res);
   if (p === '/api/analyze') return analyzeHandler(req, res);
+  if (p === '/api/interview') return interviewHandler(req, res);
   if (p === '/api/stop' && req.method === 'POST') return handleStop(req, res);
 
   return serveStatic(req, res);

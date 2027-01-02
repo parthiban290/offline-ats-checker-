@@ -28,6 +28,10 @@ Failure handling in Bulk:
 - Unfinished candidates remain in **Pending** with an explicit error/stopped status; there is no local score fallback.
 - Per-candidate failures are shown on the card and can be retried with **Retry failed AI**.
 
+## Interview scheduling (Selected candidates)
+
+Selected candidates get a **Schedule interview** action in the single result and on Selected bulk cards. The user chooses the date, time, IANA timezone, duration, role, interviewer name, and optional notes. `POST /api/interview` validates everything, converts the local wall-clock time to UTC, generates a random Jitsi Meet room (`https://meet.jit.si/hiring-desk-...`), builds a `METHOD:REQUEST` `.ics` attachment, and sends the invitation through the same Brevo/Resend/SMTP configuration as `/api/send`. The response includes the join link and email status; the UI shows the scheduled interview on the card and in Details. Rescheduling creates a new link and sends a new invite. Scheduling is not stored in a database, so it stays in the page session. Meeting configuration: `MEETING_PROVIDER=jitsi` (default) and optional `MEETING_BASE_URL` for a self-hosted Jitsi base URL.
+
 ## Strict AI output contract
 
 The provider must return JSON with these nine keys:

@@ -39,6 +39,10 @@ AI analysis is required for Single check and Bulk screening. Without a provider 
 - Legacy Perchance (`PERCHANCE_API_URL` + `PERCHANCE_API_KEY`) and FreeLLMAPI (`FREELLMAPI_API_KEY` + `FREELLMAPI_BASE_URL`) remain optional fallbacks only when no direct provider key is set; they also require public HTTPS URLs on Vercel.
 - Never paste keys into chat, source code, or commits. The key is read only by `/api/analyze` and never reaches the browser.
 
+### Optional — interview meeting links
+
+Scheduling a Selected candidate generates a Jitsi Meet link by default and needs no key. To use a self-hosted Jitsi base, add `MEETING_BASE_URL` (must be HTTPS) and redeploy. `MEETING_PROVIDER=jitsi` is the default. Invitations use the email variables below and include an `.ics` attachment.
+
 ### Optional — email sending
 
 Email sending and exports are optional; analysis works without email configuration. To send real email from the app:

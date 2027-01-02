@@ -3,6 +3,7 @@
 'use strict';
 
 const AI = require('./analyze.js')._internals;
+const INTERVIEW = require('./interview.js')._internals;
 
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -40,6 +41,7 @@ module.exports = async function handler(req, res) {
     message,
     mode,
     dryRun: String(process.env.DRY_RUN || '').toLowerCase() === 'true',
-    ai: AI.publicAiStatus(process.env)
+    ai: AI.publicAiStatus(process.env),
+    meeting: INTERVIEW.meetingStatus(process.env)
   });
 };

@@ -7,6 +7,7 @@ Review resumes against a job description with one AI analysis workflow. Resume f
 - **Single check:** add a job description and one resume (PDF/DOCX/TXT) → **Analyze resume** → AI score out of 100, Selected/Rejected shortlist decision, summary, skills breakdown (matched, gap, required, tools, languages, technical), matched and missing requirements, strengths, and concerns. From the result you can email the candidate, copy the report, download a `.txt`, or print it.
 - **Bulk screen:** add a job description and a ZIP of resumes → **Screen all resumes**. Each resume is extracted in the browser and analyzed by AI against the JD. Candidates stay in **Pending** while queued, running, or failed, and automatically move to **Selected** or **Rejected** when analysis completes. You can move completed cards manually or drag them between Selected and Rejected. **Stop AI analysis** and **Retry failed AI** are available during/after a run.
 - **Outcome emails:** build a ZIP of ready-to-send `.eml` files (`selected/` and `rejected/`) plus `queue.csv`, or send through the office SMTP/Brevo/Resend setup from the app.
+- **Schedule interviews:** for a **Selected** candidate, choose the date, time, time zone, and duration manually. The app generates a unique Jitsi Meet link and emails the candidate the join link plus an `.ics` calendar invitation. Interview details appear on the candidate card and in Details; rescheduling generates a new link and invite.
 - **Exports:** download a results CSV containing every candidate and the full AI review fields.
 
 AI analysis is required for both Single and Bulk. Without a configured provider, the app explains what is missing and does not produce local scores.
@@ -87,7 +88,7 @@ Or run `node server.js` and open `http://127.0.0.1:8787/`. Opening `index.html` 
 
 ## Deploy to Vercel
 
-The app is a static site plus three serverless functions (`api/status`, `api/send`, `api/analyze`). Vercel serves the static files and functions without a build step. Add `AI_API_KEY` (required) and the email variables (optional) for all environments, then redeploy.
+The app is a static site plus four serverless functions (`api/status`, `api/send`, `api/analyze`, `api/interview`). Vercel serves the static files and functions without a build step. Add `AI_API_KEY` (required) and the email variables (optional) for all environments, then redeploy.
 
 See **`DEPLOY.md`** for the exact import, environment-variable, dry-run, and go-live checklist.
 
@@ -99,6 +100,7 @@ See **`DEPLOY.md`** for the exact import, environment-variable, dry-run, and go-
 | **Bulk screening** | Open **Bulk screen & email** → paste JD → drop a ZIP → click **Screen all resumes** → wait for Pending cards to move to Selected/Rejected |
 | **Override a decision** | Move a completed card with its buttons, or drag it between Selected and Rejected |
 | **Send email** | Bulk: **Send outcome emails**. Single: use the email tools after analysis. Or **Build .eml files (ZIP)** for drafts |
+| **Schedule interview** | For a Selected candidate, click **Schedule interview** (single result or Selected card), enter date/time/timezone/duration and optional notes, then **Generate meeting link & send invite**. The candidate gets the Jitsi link and `.ics` calendar invite by email |
 | **Export results** | **Download results CSV** |
 
 ## Privacy and security
@@ -119,10 +121,11 @@ See **`DEPLOY.md`** for the exact import, environment-variable, dry-run, and go-
 | `index.html` | Single-page workspace UI |
 | `app.css` | Responsive styling |
 | `app.js` | Resume extraction + AI-only Single check UI and report export |
-| `bulk.js` | Bulk ZIP screening, AI queue, lanes, CSV/EML/email workflow |
+| `bulk.js` | Bulk ZIP screening, AI queue, lanes, CSV/EML/email workflow, interview scheduler modal |
 | `api/analyze.js` | Server-side AI proxy + strict result validation |
-| `api/status.js` | Safe AI/email readiness summary |
-| `api/send.js` | Hosted email sending endpoint |
+| `api/status.js` | Safe AI/email/meeting readiness summary |
+| `api/send.js` | Hosted email sending endpoint (Brevo, Resend, or SMTP) |
+| `api/interview.js` | Interview scheduling: Jitsi link generation, `.ics` invite, and email delivery |
 | `privacy.js` | Best-effort contact/name redaction shared by browser and server |
 | `server.js` | Local static + email + AI bridge on `127.0.0.1:8787` |
 | `vendor/` | PDF.js, Mammoth.js, fflate |

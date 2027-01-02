@@ -37,6 +37,9 @@ async function sendViaBrevo(messages, fromOverride) {
         textContent: m.body
       };
       payload.replyTo = { email: from.email, name: from.name || 'HR Team' };
+      if (m.attachments && m.attachments.length) {
+        payload.attachment = m.attachments.map((a) => ({ name: a.name, content: a.contentBase64 }));
+      }
       const r = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: { 'api-key': key, 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -96,6 +99,9 @@ async function sendViaResend(messages) {
         text: m.body
       };
       payload.reply_to = from;
+      if (m.attachments && m.attachments.length) {
+        payload.attachments = m.attachments.map((a) => ({ filename: a.name, content: a.contentBase64 }));
+      }
       const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
@@ -141,7 +147,16 @@ async function sendViaSmtp(messages) {
   for (const m of messages) {
     if (dryRun) { sent++; log.push({ to: m.to, ok: true, error: 'dry run - not sent' }); continue; }
     try {
-      await tx.sendMail({ from, to: m.to, subject: m.subject, text: m.body, replyTo: replyTo || undefined });
+      const mail = { from, to: m.to, subject: m.subject, text: m.body, replyTo: replyTo || undefined };
+      if (m.attachments && m.attachments.length) {
+        mail.attachments = m.attachments.map((a) => ({
+          filename: a.name,
+          content: a.contentBase64,
+          encoding: 'base64',
+          contentType: a.contentType || undefined
+        }));
+      }
+      await tx.sendMail(mail);
       sent++; log.push({ to: m.to, ok: true });
     } catch (e) {
       failed++; log.push({ to: m.to, ok: false, error: e.message || String(e) });
@@ -151,7 +166,28 @@ async function sendViaSmtp(messages) {
   return { sent, failed, log, from, mode: 'smtp' };
 }
 
-module.exports = async function handler(req, res) {
+/* Sender comes only from environment variables on the host. */
+function resolveFrom() {
+  const fromEmail = String(process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_FROM || process.env.BREVO_FROM || '').trim();
+  const fromName = String(process.env.BREVO_SENDER_NAME || process.env.SENDER_NAME || '').trim();
+  return okEmail(fromEmail) ? { email: fromEmail, name: fromName || 'Recruitment Team' } : null;
+}
+
+/* Internal entry point used by /api/interview. Public /api/send never passes
+   caller-supplied attachments through to a provider. */
+async function sendMessages(messages) {
+  const fromOverride = resolveFrom();
+  if ((process.env.BREVO_API_KEY || process.env.RESEND_API_KEY) && !fromOverride) {
+    throw new Error('BREVO_SENDER_EMAIL is missing in Vercel Environment Variables — add your verified Brevo sender email and redeploy.');
+  }
+  return process.env.BREVO_API_KEY
+    ? sendViaBrevo(messages, fromOverride)
+    : process.env.RESEND_API_KEY
+      ? sendViaResend(messages)
+      : sendViaSmtp(messages);
+}
+
+async function handler(req, res) {
   cors(res);
   if (req.method === 'OPTIONS') { res.status(204).end(); return; }
   if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }
@@ -172,27 +208,19 @@ module.exports = async function handler(req, res) {
   if (!messages.length) { res.status(400).json({ error: 'No valid recipient addresses supplied' }); return; }
   if (messages.length > 200) { res.status(400).json({ error: 'Refusing to send more than 200 messages in one batch' }); return; }
 
-  // Sender comes only from environment variables on the host.
-  const fromEmail = String(process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_FROM || process.env.BREVO_FROM || '').trim();
-  const fromName = String(process.env.BREVO_SENDER_NAME || process.env.SENDER_NAME || '').trim();
-  const fromOverride = okEmail(fromEmail)
-    ? { email: fromEmail, name: fromName || 'Recruitment Team' }
-    : null;
-
   // Sender must be configured on the host for Brevo/Resend.
-  if ((process.env.BREVO_API_KEY || process.env.RESEND_API_KEY) && !fromOverride) {
+  if ((process.env.BREVO_API_KEY || process.env.RESEND_API_KEY) && !resolveFrom()) {
     res.status(400).json({ error: 'BREVO_SENDER_EMAIL is missing in Vercel Environment Variables — add your verified Brevo sender email and redeploy.' });
     return;
   }
 
   try {
-    const result = process.env.BREVO_API_KEY
-      ? await sendViaBrevo(messages, fromOverride)
-      : process.env.RESEND_API_KEY
-        ? await sendViaResend(messages)
-        : await sendViaSmtp(messages);
+    const result = await sendMessages(messages);
     res.status(200).json(result);
   } catch (e) {
     res.status(503).json({ error: e.message || String(e), hint: 'Check BREVO_API_KEY and BREVO_SENDER_EMAIL in Vercel Environment Variables.' });
   }
-};
+}
+
+module.exports = handler;
+module.exports._internals = { sendMessages: sendMessages, resolveFrom: resolveFrom, okEmail: okEmail };
