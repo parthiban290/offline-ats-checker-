@@ -41,7 +41,7 @@ AI analysis is required for Single check and Bulk screening. Without a provider 
 
 ### Optional — interview meeting links
 
-Scheduling a Selected candidate generates a Jitsi Meet link by default and needs no key. To use a self-hosted Jitsi base, add `MEETING_BASE_URL` (must be HTTPS) and redeploy. `MEETING_PROVIDER=jitsi` is the default. Invitations use the email variables below and include an `.ics` attachment.
+Scheduling a Selected candidate (from the **Interview scheduler** tab or a Selected result/card) generates a Jitsi Meet link by default and needs no key. Link rooms include the interview name and candidate name followed by a random suffix. To use a self-hosted Jitsi base, add `MEETING_BASE_URL` (must be HTTPS) and redeploy. `MEETING_PROVIDER=jitsi` is the default. Invitations use the email variables below and include an `.ics` attachment.
 
 ### Optional — email sending
 

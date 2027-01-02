@@ -286,6 +286,7 @@ test('renderSingleTools renders email + outcome controls from the AI decision', 
 
 const appSrc = read('app.js');
 const bulkSrc = read('bulk.js');
+const ivSrc = read('interviews.js');
 const htmlSrc = read('index.html');
 const cssSrc = read('app.css');
 
@@ -305,13 +306,14 @@ test('renderSingleInterviewCta shows scheduled details and reschedule action', (
   const empty = A.renderSingleInterviewCta(null);
   assert.ok(empty.includes('id="btnSingleSchedule"'));
   const html = A.renderSingleInterviewCta({
-    joinUrl: 'https://meet.jit.si/hiring-desk-abc',
+    joinUrl: 'https://meet.jit.si/technical-interview-priya-ramesh-abc',
+    interviewName: 'Technical Interview',
     whenText: 'Monday, January 4, 2027 at 10:00 AM GMT+5:30',
     durationMinutes: 45,
     candidateName: 'Priya Ramesh'
   });
-  assert.ok(html.includes('Interview scheduled'));
-  assert.ok(html.includes('https://meet.jit.si/hiring-desk-abc'));
+  assert.ok(html.includes('Technical Interview scheduled'));
+  assert.ok(html.includes('https://meet.jit.si/technical-interview-priya-ramesh-abc'));
   assert.ok(html.includes('45 minutes'));
   assert.ok(html.includes('id="btnSingleReschedule"'));
   assert.ok(!html.includes('id="btnSingleSchedule"'));
@@ -322,6 +324,9 @@ test('app.js is AI-only and exposes the browser bridge', () => {
   assert.ok(appSrc.includes("fetch('/api/analyze'"));
   assert.ok(appSrc.includes("fetch('/api/status'"));
   assert.ok(appSrc.includes('renderAiError'));
+  assert.ok(appSrc.includes('getSingleSelectedCandidate'));
+  assert.ok(appSrc.includes('updateSingleInterview'));
+  assert.ok(appSrc.includes('ATS_SCHEDULER'));
   assert.ok(appSrc.includes('JD_MIN = 20, JD_MAX = 12000, RESUME_MIN = 40, RESUME_MAX = 16000'));
   assert.ok(!/ATS_ENGINE/.test(appSrc));
   assert.ok(!/Human review required/i.test(appSrc));
@@ -340,8 +345,11 @@ test('bulk.js uses AI results only and implements the pending lane + retries', (
   assert.ok(bulkSrc.includes("'ai_status', 'ai_score', 'ai_grade', 'ai_decision', 'manual_override'"));
   assert.ok(bulkSrc.includes('function sendSingle(decision, to, name, jdText, ai)'));
   assert.ok(bulkSrc.includes('openScheduleInterview: openScheduleInterview'));
+  assert.ok(bulkSrc.includes('getSelectedCandidates: listSelectedCandidates'));
   assert.ok(bulkSrc.includes("fetch(API + '/api/interview'"));
   assert.ok(bulkSrc.includes("data-act=\"schedule\""));
+  assert.ok(bulkSrc.includes('id="ivInterviewName"'));
+  assert.ok(bulkSrc.includes('interviewName: interviewName'));
   assert.ok(bulkSrc.includes('candidate.ai = { status: \'done\', score: ai.review.score, decision: decision }'));
   assert.ok(!/ATS_ENGINE|localScore|moveAuto|\bthreshold\b/.test(bulkSrc));
 });
@@ -361,12 +369,40 @@ test('index.html has no local report/threshold/removed assets and has three lane
   assert.ok(htmlSrc.includes('The Hiring Desk — AI Resume Screening'));
   assert.ok(htmlSrc.indexOf('privacy.js') < htmlSrc.indexOf('app.js'));
   assert.ok(htmlSrc.indexOf('app.js') < htmlSrc.indexOf('bulk.js'));
+  assert.ok(htmlSrc.indexOf('bulk.js') < htmlSrc.indexOf('interviews.js'));
+});
+
+test('index.html has a separate Interview scheduler section/tab', () => {
+  assert.ok(htmlSrc.includes('data-view="interviews"'));
+  assert.ok(htmlSrc.includes('Interview scheduler'));
+  assert.ok(htmlSrc.includes('id="view-interviews"'));
+  assert.ok(htmlSrc.includes('id="ivSchedulerList"'));
+  assert.ok(htmlSrc.includes('id="ivStats"'));
+  assert.ok(htmlSrc.includes('id="btnGoSingle"'));
+  assert.ok(htmlSrc.includes('id="btnGoBulk"'));
+  assert.ok(/Only candidates marked <strong>Selected<\/strong> are shown here/.test(htmlSrc));
+});
+
+test('interviews.js lists Selected candidates only and wires scheduling', () => {
+  assert.ok(ivSrc.includes('global.ATS_SCHEDULER'));
+  assert.ok(ivSrc.includes('getSelectedCandidates'));
+  assert.ok(ivSrc.includes('getSingleSelectedCandidate'));
+  assert.ok(ivSrc.includes('data-iv-act="schedule"'));
+  assert.ok(ivSrc.includes('data-iv-copy') || ivSrc.includes("act === 'copy'"));
+  assert.ok(ivSrc.includes('data-iv-scheduled="1"'));
+  assert.ok(ivSrc.includes('Interview scheduler'));
+  assert.ok(ivSrc.includes('No selected candidates yet'));
+  assert.ok(!/decision === 'reject'/.test(ivSrc), 'scheduler never renders rejected candidates');
+  assert.ok(!/threshold/.test(ivSrc));
 });
 
 test('app.css styles the three-column board and AI single tools', () => {
   assert.ok(cssSrc.includes('.lane.pending'));
   assert.ok(cssSrc.includes('grid-template-columns: repeat(3, minmax(0, 1fr))'));
   assert.ok(cssSrc.includes('.ai-single-tools'));
+  assert.ok(cssSrc.includes('.iv-cand-card'));
+  assert.ok(cssSrc.includes('.iv-rail-stats'));
+  assert.ok(cssSrc.includes('.iv-cand-score'));
   assert.ok(!/\.threshold\s*\{/.test(cssSrc));
 });
 

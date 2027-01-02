@@ -956,7 +956,7 @@
     }
     if (c.locked && aiDone(c)) meta.push('<span class="mini-chip">manual</span>');
     if (c.interview && c.interview.joinUrl) {
-      meta.push('<span class="mini-chip ai-chip ok" title="' + esc(c.interview.whenText || (c.interview.date + ' ' + c.interview.time + ' ' + c.interview.timezone)) + '">Interview scheduled</span>');
+      meta.push('<span class="mini-chip ai-chip ok" title="' + esc((c.interview.interviewName || 'Interview') + ' · ' + (c.interview.whenText || (c.interview.date + ' ' + c.interview.time + ' ' + c.interview.timezone))) + '">Interview scheduled</span>');
     }
 
     var sc = displayScore(c);
@@ -1004,6 +1004,7 @@
       laneRej.innerHTML = '<div class="lane-empty">Screen resumes to start AI analysis.</div>';
       updateCounts(0, 0, 0);
       paintAiUi();
+      notifyScheduler();
       return;
     }
 
@@ -1035,6 +1036,30 @@
       + '<div title="Average AI score across analyzed resumes"><b>' + (avg === null ? '—' : avg) + '</b><span>Avg AI score</span></div>'
       + '<div><b>' + noMail + '</b><span>No email</span></div>';
     paintAiUi();
+    notifyScheduler();
+  }
+
+  function notifyScheduler() {
+    if (global.ATS_SCHEDULER && typeof global.ATS_SCHEDULER.refresh === 'function') global.ATS_SCHEDULER.refresh();
+  }
+
+  function listSelectedCandidates() {
+    var role = meta().role || defaultRole();
+    return state.candidates
+      .filter(function (c) { return aiDone(c) && decisionOf(c) === 'select'; })
+      .map(function (c) {
+        return {
+          source: 'bulk',
+          id: c.id,
+          name: c.name || 'Candidate',
+          email: c.email || '',
+          role: (c.interview && c.interview.role) || role,
+          score: displayScore(c),
+          grade: displayGrade(c),
+          interview: c.interview || null,
+          candidate: c
+        };
+      });
   }
 
   /* ------------------------------------------------------------------
@@ -1148,9 +1173,9 @@
     if (c.interview && c.interview.joinUrl) {
       var iv = c.interview;
       html += '<div class="iv-details-card" data-interview-details="1">'
-        + '<h4>Interview scheduled</h4>'
+        + '<h4>' + esc(iv.interviewName || 'Interview') + ' scheduled</h4>'
         + '<p>' + esc(iv.whenText || (iv.date + ' at ' + iv.time + ' (' + iv.timezone + ')')) + ' · ' + esc(iv.durationMinutes) + ' minutes'
-        + (iv.interviewerName ? ' · ' + esc(iv.interviewerName) : '') + '</p>'
+        + (iv.role ? ' · ' + esc(iv.role) : '') + (iv.interviewerName ? ' · ' + esc(iv.interviewerName) : '') + '</p>'
         + '<div class="iv-link-row">'
         + '<input class="inp" id="ivDetailsLink" readonly value="' + esc(iv.joinUrl) + '" aria-label="Meeting link">'
         + '<button class="ghost" type="button" id="ivDetailsCopy">Copy link</button>'
@@ -1267,9 +1292,11 @@
       + '<h4>' + (ok ? 'Interview invite ready' : 'Interview link created — email not sent') + '</h4>'
       + '<p>' + esc(statusText) + '</p>'
       + '<div class="iv-detail-grid">'
+      + '<div><b>Interview</b>' + esc(iv.interviewName || 'Interview') + '</div>'
+      + '<div><b>Role</b>' + esc(iv.role || 'the advertised role') + '</div>'
       + '<div><b>When</b>' + esc(iv.whenText || ((iv.date || '') + ' at ' + (iv.time || '') + ' (' + (iv.timezone || '') + ')')) + '</div>'
       + '<div><b>Duration</b>' + esc(iv.durationMinutes) + ' minutes</div>'
-      + '<div><b>Candidate</b>' + esc(iv.candidateEmail || '') + '</div>'
+      + '<div><b>Candidate</b>' + esc(iv.candidateName || 'Candidate') + ' · ' + esc(iv.candidateEmail || '') + '</div>'
       + '<div><b>Interviewer</b>' + esc(iv.interviewerName || 'Recruitment Team') + '</div>'
       + '<div><b>Invite email</b>' + esc(emailLabel) + '</div>'
       + '<div><b>Meeting provider</b>' + esc(iv.provider === 'jitsi' ? 'Jitsi Meet' : (iv.provider || 'Meeting link')) + '</div>'
@@ -1305,6 +1332,7 @@
     var dateDefault = (existing && existing.date) || defaultInterviewDate();
     var timeDefault = (existing && existing.time) || '10:00';
     var durationDefault = (existing && existing.durationMinutes) || 60;
+    var interviewNameDefault = (existing && existing.interviewName) || opts.interviewName || 'Interview';
     var roleDefault = (existing && existing.role) || opts.role || m.role || defaultRole();
     var interviewerDefault = (existing && existing.interviewerName) || m.sender || '';
     var nameDefault = (existing && existing.candidateName) || c.name || '';
@@ -1322,6 +1350,8 @@
       + '<div class="iv-grid">'
       + '<label class="note">Candidate name<input class="inp" id="ivName" type="text" maxlength="120" value="' + esc(nameDefault) + '" placeholder="Candidate name"></label>'
       + '<label class="note">Candidate email<input class="inp" id="ivEmail" type="email" maxlength="254" value="' + esc(emailDefault) + '" placeholder="candidate@example.com" required></label>'
+      + '<label class="note">Interview name<input class="inp" id="ivInterviewName" type="text" maxlength="120" value="' + esc(interviewNameDefault) + '" placeholder="e.g. Technical Interview" required></label>'
+      + '<label class="note">Role / position<input class="inp" id="ivRole" type="text" maxlength="160" value="' + esc(roleDefault) + '" placeholder="e.g. Backend Engineer"></label>'
       + '<label class="note">Interview date<input class="inp" id="ivDate" type="date" min="' + esc(todayLocalDate()) + '" value="' + esc(dateDefault) + '" required></label>'
       + '<label class="note">Interview time<input class="inp" id="ivTime" type="time" value="' + esc(timeDefault) + '" required></label>'
       + '<label class="note">Time zone<input class="inp" id="ivTimezone" type="text" list="ivTzList" maxlength="80" value="' + esc(tzDefault) + '" placeholder="Asia/Kolkata" required></label>'
@@ -1329,11 +1359,10 @@
       + '<label class="note">Duration<select class="inp" id="ivDuration">' + durationChoices.map(function (n) {
         return '<option value="' + n + '"' + (Number(n) === Number(durationDefault) ? ' selected' : '') + '>' + n + ' minutes</option>';
       }).join('') + '</select></label>'
-      + '<label class="note">Role / position<input class="inp" id="ivRole" type="text" maxlength="160" value="' + esc(roleDefault) + '" placeholder="e.g. Backend Engineer"></label>'
       + '<label class="note">Interviewer name<input class="inp" id="ivInterviewer" type="text" maxlength="120" value="' + esc(interviewerDefault) + '" placeholder="Hiring manager name"></label>'
       + '<label class="note full">Notes for candidate (optional)<textarea class="inp" id="ivNotes" maxlength="2000" placeholder="Agenda, documents to bring, or joining instructions">' + esc(notesDefault) + '</textarea></label>'
       + '</div>'
-      + '<p class="muted tiny">Meeting link: Jitsi Meet (no account needed for the candidate). The candidate receives the join link and calendar attachment by email; copy it here too if you want to share it directly.</p>'
+      + '<p class="muted tiny">Meeting link: Jitsi Meet (no account needed for the candidate). The link includes the interview name and candidate name. The candidate receives the join link and calendar attachment by email; copy it here too if you want to share it directly.</p>'
       + '<div id="ivError" class="iv-inline-error" hidden></div>'
       + '<div class="iv-actions">'
       + '<button class="ghost" type="button" data-close="1">Cancel</button>'
@@ -1353,6 +1382,7 @@
       errEl.hidden = true;
       var name = field('ivName').value.trim() || 'Candidate';
       var email = field('ivEmail').value.trim();
+      var interviewName = field('ivInterviewName').value.trim() || 'Interview';
       var date = field('ivDate').value;
       var time = field('ivTime').value;
       var timezone = field('ivTimezone').value.trim();
@@ -1374,6 +1404,7 @@
         body: JSON.stringify({
           candidateName: name,
           candidateEmail: email,
+          interviewName: interviewName,
           date: date,
           time: time,
           timezone: timezone,
@@ -1961,6 +1992,8 @@
     reset: function () { resetBulk(); },
     sendSingle: sendSingle,
     openScheduleInterview: openScheduleInterview,
+    getSelectedCandidates: listSelectedCandidates,
+    refresh: render,
     onShow: function () {
       // Re-poll the mail server every time we enter the bulk view so that
       // starting start-email-server.bat while the page is open takes effect.

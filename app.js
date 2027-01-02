@@ -612,7 +612,7 @@
   function renderSingleInterviewCta(interview) {
     if (interview && interview.joinUrl) {
       return '<div class="interview-cta is-scheduled" id="singleInterviewCta" data-single-interview="1">'
-        + '<div><h4>Interview scheduled</h4>'
+        + '<div><h4>' + esc(interview.interviewName || 'Interview') + ' scheduled</h4>'
         + '<p>' + esc(interview.whenText || ((interview.date || '') + ' at ' + (interview.time || '') + ' (' + (interview.timezone || '') + ')'))
         + ' · ' + esc(interview.durationMinutes) + ' minutes · '
         + '<a href="' + esc(interview.joinUrl) + '" target="_blank" rel="noopener noreferrer">Open meeting link</a></p></div>'
@@ -621,9 +621,38 @@
     }
     return '<div class="interview-cta" id="singleInterviewCta" data-single-interview="1">'
       + '<div><h4>Ready to interview?</h4>'
-      + '<p>Schedule the interview manually. We generate a unique meeting link and email the invite automatically with a calendar attachment.</p></div>'
+      + '<p>Schedule the interview manually. We generate a unique meeting link with the interview and candidate name, and email the invite automatically with a calendar attachment.</p></div>'
       + '<button class="primary" id="btnSingleSchedule" type="button">Schedule interview</button>'
       + '</div>';
+  }
+
+  function updateSingleInterview(iv) {
+    if (!state.lastAi) return;
+    state.lastAi.interview = iv || null;
+    var cta = elAiReview.querySelector('#singleInterviewCta');
+    if (cta) {
+      cta.outerHTML = renderSingleInterviewCta(state.lastAi.interview);
+      wireSingleSchedule(state.lastAi.data, state.lastAi.ctx);
+    }
+    if (global.ATS_SCHEDULER && typeof global.ATS_SCHEDULER.refresh === 'function') global.ATS_SCHEDULER.refresh();
+  }
+
+  function getSingleSelectedCandidate() {
+    if (!state.lastAi || !state.lastAi.data) return null;
+    var r = normalizeAiData(state.lastAi.data);
+    if (r.decision !== 'select') return null;
+    var toEl = elAiReview.querySelector('#singleTo');
+    var iv = state.lastAi.interview || null;
+    return {
+      source: 'single',
+      name: (iv && iv.candidateName) || guessResumeName(state.lastAi.ctx && state.lastAi.ctx.resumeText),
+      email: (iv && iv.candidateEmail) || (toEl ? toEl.value.trim() : guessEmail(state.lastAi.ctx && state.lastAi.ctx.resumeText)),
+      role: (iv && iv.role) || roleFromJd(elJd.value),
+      score: r.score,
+      grade: r.grade || '',
+      interview: iv,
+      candidate: null
+    };
   }
 
   function renderSingleTools(data, ctx) {
@@ -920,10 +949,7 @@
         source: 'single',
         role: roleFromJd(elJd.value),
         onScheduled: function (iv) {
-          if (state.lastAi) state.lastAi.interview = iv;
-          var cta = elAiReview.querySelector('#singleInterviewCta');
-          if (cta) cta.outerHTML = renderSingleInterviewCta(iv);
-          wireSingleSchedule(data, ctx);
+          updateSingleInterview(iv);
         }
       });
     });
@@ -1146,7 +1172,12 @@
     });
     $('#view-single').hidden = name !== 'single';
     $('#view-bulk').hidden = name !== 'bulk';
+    var ivView = $('#view-interviews');
+    if (ivView) ivView.hidden = name !== 'interviews';
+    var resetBtn = $('#btnReset');
+    if (resetBtn) resetBtn.hidden = name === 'interviews';
     if (name === 'bulk' && global.ATS_BULK && global.ATS_BULK.onShow) global.ATS_BULK.onShow();
+    if (name === 'interviews' && global.ATS_SCHEDULER && global.ATS_SCHEDULER.onShow) global.ATS_SCHEDULER.onShow();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -1188,7 +1219,9 @@
     renderAiReview: renderAiReview,
     reportText: reportText,
     guessEmail: guessEmail,
-    guessResumeName: guessResumeName
+    guessResumeName: guessResumeName,
+    getSingleSelectedCandidate: getSingleSelectedCandidate,
+    updateSingleInterview: updateSingleInterview
   };
 
   refreshGate();

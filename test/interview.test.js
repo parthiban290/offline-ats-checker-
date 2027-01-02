@@ -86,6 +86,7 @@ const BASE_ENV = {
 const PAYLOAD = {
   candidateName: 'Jane Doe',
   candidateEmail: 'jane@example.com',
+  interviewName: 'Technical Interview',
   date: futureDate(2),
   time: '10:00',
   timezone: 'Asia/Kolkata',
@@ -100,10 +101,14 @@ const PAYLOAD = {
   console.log('\n== meeting configuration ==');
   ok(I.meetingStatus({}).configured && I.meetingStatus({}).provider === 'jitsi', 'default meeting provider is Jitsi');
   ok(I.meetingStatus({ MEETING_PROVIDER: 'zoom' }).configured === false, 'unsupported meeting provider is reported as not configured');
-  const link = I.makeMeetingLink({}, 'abcdef0123456789abcdef01');
-  ok(link.joinUrl === 'https://meet.jit.si/hiring-desk-abcdef0123456789abcdef01', 'Jitsi link is generated from base + random room', link);
-  const custom = I.makeMeetingLink({ MEETING_BASE_URL: 'https://meet.example.com/' }, 'room123');
-  ok(custom.joinUrl === 'https://meet.example.com/hiring-desk-room123', 'custom Jitsi base URL supported');
+  const link = I.makeMeetingLink({}, 'abcdef0123456789abcdef01', { interviewName: 'Technical Interview', candidateName: 'Jane Doe' });
+  ok(link.joinUrl === 'https://meet.jit.si/technical-interview-jane-doe-abcdef0123456789abcdef01', 'Jitsi link includes interview + candidate + random suffix', link);
+  const defaultLink = I.makeMeetingLink({}, 'room123', {});
+  ok(defaultLink.joinUrl === 'https://meet.jit.si/interview-candidate-room123', 'link falls back to interview + candidate labels', defaultLink);
+  const custom = I.makeMeetingLink({ MEETING_BASE_URL: 'https://meet.example.com/' }, 'room123', { interviewName: 'HR Round', candidateName: 'Jane Doe' });
+  ok(custom.joinUrl === 'https://meet.example.com/hr-round-jane-doe-room123', 'custom Jitsi base URL supported');
+  const messy = I.makeMeetingLink({}, 'tok', { interviewName: 'Technical / Interview (Round 2)', candidateName: "Jane O'Neil, CPA" });
+  ok(messy.joinUrl === 'https://meet.jit.si/technical-interview-round-2-jane-o-neil-cpa-tok', 'room names are sanitized for URL safety', messy);
   let insecureErr = '';
   try { I.meetingBaseUrl({ MEETING_BASE_URL: 'http://meet.example.com' }); } catch (e) { insecureErr = e.message; }
   ok(/https/.test(insecureErr), 'non-local http meeting base URL rejected');
@@ -127,6 +132,7 @@ const PAYLOAD = {
     joinUrl: 'https://meet.jit.si/hiring-desk-test',
     candidateName: 'Jane Doe',
     candidateEmail: 'jane@example.com',
+    interviewName: 'Technical Interview',
     role: 'Backend Engineer, Platform',
     interviewerName: 'Priya; HR',
     notes: 'Bring portfolio, ID.\nSecond line',
@@ -137,6 +143,8 @@ const PAYLOAD = {
   ok(ics.includes('METHOD:REQUEST') && ics.includes('STATUS:CONFIRMED'), 'ICS is a confirmed meeting request');
   ok(ics.includes('DTSTART:20270115T043000Z') && ics.includes('DTEND:20270115T051500Z'), 'ICS uses UTC DTSTART / DTEND');
   ok(ics.includes('UID:uid-1@hiring-desk.interview'), 'ICS has stable UID');
+  ok(unfoldIcs(ics).includes('SUMMARY:Technical Interview — Jane Doe — Backend Engineer\\, Platform'), 'ICS summary includes interview, candidate and role');
+  ok(unfoldIcs(ics).includes('Interview: Technical Interview') && unfoldIcs(ics).includes('Candidate: Jane Doe'), 'ICS description includes interview and candidate');
   ok(ics.includes('ORGANIZER;CN=HR Team:mailto:hr@example.com'), 'ICS organizer is sender');
   ok(unfoldIcs(ics).includes('ATTENDEE;CN=Jane Doe;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:jane@example.com'), 'ICS attendee is candidate');
   ok(ics.includes('Backend Engineer\\, Platform') && ics.includes('Priya\\; HR') && ics.includes('Bring portfolio\\, ID.\\nSecond line'), 'ICS text escaping works');
@@ -146,12 +154,18 @@ const PAYLOAD = {
 
   console.log('\n== invite email ==');
   const invite = I.buildInvite({
-    candidateName: 'Jane Doe', role: 'Backend Engineer', startUtc: start, timezone: 'Asia/Kolkata',
-    durationMinutes: 45, interviewerName: 'Priya', joinUrl: 'https://meet.jit.si/hiring-desk-test',
+    candidateName: 'Jane Doe', interviewName: 'Technical Interview', role: 'Backend Engineer', startUtc: start, timezone: 'Asia/Kolkata',
+    durationMinutes: 45, interviewerName: 'Priya', joinUrl: 'https://meet.jit.si/technical-interview-jane-doe-test',
     notes: 'Bring portfolio.', signatureName: 'Priya', company: 'Acme Pvt Ltd'
   });
-  ok(invite.subject === 'Interview invitation — Backend Engineer', 'invite subject includes role', invite.subject);
-  ok(invite.body.includes('https://meet.jit.si/hiring-desk-test') && invite.body.includes('45 minutes') && invite.body.includes('Bring portfolio.'), 'invite body includes link, duration and notes');
+  ok(invite.subject === 'Technical Interview invitation — Backend Engineer', 'invite subject includes interview name and role', invite.subject);
+  ok(invite.body.includes('https://meet.jit.si/technical-interview-jane-doe-test') && invite.body.includes('45 minutes') && invite.body.includes('Bring portfolio.'), 'invite body includes link, duration and notes');
+  ok(invite.body.includes('Interview: Technical Interview'), 'invite body includes interview name');
+  const defaultInvite = I.buildInvite({
+    candidateName: 'Jane Doe', role: 'Backend Engineer', startUtc: start, timezone: 'Asia/Kolkata',
+    durationMinutes: 30, joinUrl: 'https://meet.jit.si/interview-jane-doe-test'
+  });
+  ok(defaultInvite.subject === 'Interview invitation — Backend Engineer' && defaultInvite.body.includes('Interview: Interview'), 'default invite still reads naturally');
   ok(/January 15, 2027/.test(invite.body) && /10:00/.test(invite.body), 'invite body shows local time in chosen timezone', invite.body);
   ok(invite.body.includes('Priya') && invite.body.includes('Acme Pvt Ltd'), 'invite body includes interviewer signature and company');
 
@@ -160,24 +174,34 @@ const PAYLOAD = {
     const calls = stubFetch(function () { return Promise.resolve(brevoOk()); });
     const r = await invoke(PAYLOAD);
     ok(r.status === 200 && r.body.ok === true, 'POST /api/interview returns 200', r.body);
-    ok(r.body.interview && /^https:\/\/meet\.jit\.si\/hiring-desk-[a-f0-9]{24}$/.test(r.body.interview.joinUrl), 'response has generated Jitsi link', r.body.interview);
+    ok(r.body.interview && /^https:\/\/meet\.jit\.si\/technical-interview-jane-doe-[a-f0-9]{16}$/.test(r.body.interview.joinUrl), 'response has generated Jitsi link with interview + candidate', r.body.interview);
     ok(r.body.interview.provider === 'jitsi' && r.body.interview.durationMinutes === 45, 'response includes provider and duration');
+    ok(r.body.interview.interviewName === 'Technical Interview' && r.body.interview.candidateName === 'Jane Doe', 'response includes interview and candidate names');
     ok(r.body.interview.startUtc === I.zonedLocalToUtc(PAYLOAD.date, '10:00', 'Asia/Kolkata').toISOString(), 'response startUtc matches selected date/time/timezone');
     ok(r.body.email && r.body.email.sent === true && r.body.email.mode === 'brevo' && r.body.email.to === 'jane@example.com', 'response reports invite email sent', r.body.email);
     ok(r.body.message && /invite email sent/i.test(r.body.message), 'response message confirms email sent', r.body.message);
     ok(calls.length === 1 && calls[0].url === 'https://api.brevo.com/v3/smtp/email', 'Brevo transactional API called once');
     const payload = calls[0].json;
     ok(payload.sender.email === 'hr@example.com' && payload.sender.name === 'HR Team', 'Brevo sender comes from environment');
-    ok(payload.to[0].email === 'jane@example.com' && payload.subject === 'Interview invitation — Backend Engineer', 'Brevo recipient and subject set');
-    ok(payload.textContent.includes(r.body.interview.joinUrl) && payload.textContent.includes('45 minutes'), 'email body carries same meeting link');
+    ok(payload.to[0].email === 'jane@example.com' && payload.subject === 'Technical Interview invitation — Backend Engineer', 'Brevo recipient and subject set');
+    ok(payload.textContent.includes(r.body.interview.joinUrl) && payload.textContent.includes('45 minutes') && payload.textContent.includes('Interview: Technical Interview'), 'email body carries same meeting link and interview name');
     ok(Array.isArray(payload.attachment) && payload.attachment.length === 1, 'Brevo payload includes one attachment', payload.attachment);
     ok(payload.attachment[0].name === 'interview-Jane-Doe.ics', 'attachment filename is candidate specific', payload.attachment[0].name);
     const icsMail = Buffer.from(payload.attachment[0].content, 'base64').toString('utf8');
     const icsUnfolded = unfoldIcs(icsMail);
     ok(icsUnfolded.includes('BEGIN:VCALENDAR') && icsUnfolded.includes('METHOD:REQUEST') && icsUnfolded.includes('mailto:jane@example.com'), 'attached ICS is a valid calendar request for candidate');
+    ok(icsUnfolded.includes('SUMMARY:Technical Interview — Jane Doe — Backend Engineer'), 'attached ICS includes interview, candidate and role');
     ok(icsMail.includes('ORGANIZER;CN=HR Team:mailto:hr@example.com'), 'attached ICS includes organizer');
     ok(!r.raw.includes(BASE_ENV.BREVO_API_KEY), 'API key is not echoed in response');
     ok(calls[0].options.headers['api-key'] === BASE_ENV.BREVO_API_KEY, 'Brevo key used only in server-side header');
+  });
+
+  console.log('\n== endpoint: default interview name ==');
+  await withEnv(BASE_ENV, async function () {
+    stubFetch(function () { return Promise.resolve(brevoOk()); });
+    const r = await invoke(Object.assign({}, PAYLOAD, { interviewName: '   ' }));
+    ok(r.status === 200 && r.body.interview.interviewName === 'Interview', 'blank interview name defaults to Interview', r.body.interview);
+    ok(/\/interview-jane-doe-[a-f0-9]{16}$/.test(r.body.interview.joinUrl), 'default interview name appears in link', r.body.interview.joinUrl);
   });
 
   console.log('\n== endpoint: validation ==');

@@ -178,9 +178,22 @@ function meetingBaseUrl(env) {
   return (parsed.origin + parsed.pathname).replace(/\/+$/, '');
 }
 
-function makeMeetingLink(env, token) {
+function roomSlug(value, fallback, max) {
+  const slug = String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, max || 32)
+    .replace(/-+$/g, '');
+  return slug || fallback;
+}
+
+function makeMeetingLink(env, token, opts) {
   const base = meetingBaseUrl(env);
-  const room = 'hiring-desk-' + token;
+  opts = opts || {};
+  const interviewPart = roomSlug(opts.interviewName, 'interview', 36);
+  const candidatePart = roomSlug(opts.candidateName, 'candidate', 32);
+  const room = interviewPart + '-' + candidatePart + '-' + token;
   return { provider: 'jitsi', joinUrl: base + '/' + room, room: room };
 }
 
@@ -227,9 +240,10 @@ function buildIcs(opts) {
     'DTSTAMP:' + icsUtc(new Date()),
     'DTSTART:' + icsUtc(opts.startUtc),
     'DTEND:' + icsUtc(opts.endUtc),
-    'SUMMARY:' + icsText('Interview — ' + (opts.candidateName || 'Candidate') + ' — ' + (opts.role || 'the advertised role')),
+    'SUMMARY:' + icsText((opts.interviewName || 'Interview') + ' — ' + (opts.candidateName || 'Candidate') + ' — ' + (opts.role || 'the advertised role')),
     'DESCRIPTION:' + icsText([
-      'Interview for ' + (opts.role || 'the advertised role'),
+      'Interview: ' + (opts.interviewName || 'Interview'),
+      'Role: ' + (opts.role || 'the advertised role'),
       'Candidate: ' + (opts.candidateName || 'Candidate'),
       opts.interviewerName ? 'Interviewer: ' + opts.interviewerName : '',
       'Meeting link: ' + opts.joinUrl,
@@ -260,12 +274,15 @@ function senderInfo(env) {
 
 function buildInvite(opts) {
   const whenText = formatWhen(opts.startUtc, opts.timezone);
-  const subject = 'Interview invitation — ' + (opts.role || 'the advertised role');
+  const interviewName = opts.interviewName || 'Interview';
+  const subject = (interviewName === 'Interview' ? 'Interview invitation' : interviewName + ' invitation')
+    + ' — ' + (opts.role || 'the advertised role');
   const lines = [
     'Dear ' + (opts.candidateName || 'Candidate') + ',',
     '',
     'Your interview for ' + (opts.role || 'the advertised role') + ' has been scheduled.',
     '',
+    'Interview: ' + interviewName,
     'When: ' + whenText,
     'Duration: ' + opts.durationMinutes + ' minutes',
     opts.interviewerName ? 'Interviewer: ' + opts.interviewerName : '',
@@ -315,6 +332,7 @@ function validatePayload(body) {
     durationMinutes: durationMinutes,
     startUtc: startUtc,
     endUtc: new Date(startUtc.getTime() + durationMinutes * 60 * 1000),
+    interviewName: cleanLine(b.interviewName, 120) || 'Interview',
     role: cleanLine(b.role, 160) || 'the advertised role',
     interviewerName: cleanLine(b.interviewerName, 120),
     company: cleanLine(b.company, 160),
@@ -339,7 +357,12 @@ async function handler(req, res) {
   if (!status.configured) { sendJson(res, 503, { error: status.message, code: 'MEETING_NOT_CONFIGURED' }); return; }
 
   let link;
-  try { link = makeMeetingLink(process.env, crypto.randomBytes(12).toString('hex')); }
+  try {
+    link = makeMeetingLink(process.env, crypto.randomBytes(8).toString('hex'), {
+      interviewName: input.interviewName,
+      candidateName: input.candidateName
+    });
+  }
   catch (e) { sendJson(res, e.status || 503, { error: e.message, code: 'MEETING_NOT_CONFIGURED' }); return; }
 
   const sender = senderInfo(process.env);
@@ -351,6 +374,7 @@ async function handler(req, res) {
     joinUrl: link.joinUrl,
     candidateName: input.candidateName,
     candidateEmail: input.candidateEmail,
+    interviewName: input.interviewName,
     role: input.role,
     interviewerName: input.interviewerName,
     notes: input.notes,
@@ -360,6 +384,7 @@ async function handler(req, res) {
   const signatureName = input.interviewerName || sender.name;
   const invite = buildInvite({
     candidateName: input.candidateName,
+    interviewName: input.interviewName,
     role: input.role,
     startUtc: input.startUtc,
     timezone: input.timezone,
@@ -386,6 +411,7 @@ async function handler(req, res) {
     whenText: formatWhen(input.startUtc, input.timezone),
     candidateName: input.candidateName,
     candidateEmail: input.candidateEmail,
+    interviewName: input.interviewName,
     role: input.role,
     interviewerName: input.interviewerName,
     notes: input.notes
@@ -453,6 +479,7 @@ module.exports._internals = {
   LIMITS: LIMITS,
   meetingStatus: meetingStatus,
   meetingBaseUrl: meetingBaseUrl,
+  roomSlug: roomSlug,
   makeMeetingLink: makeMeetingLink,
   validTimeZone: validTimeZone,
   zonedLocalToUtc: zonedLocalToUtc,

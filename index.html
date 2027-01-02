@@ -24,6 +24,7 @@
 <nav class="viewtabs" role="tablist" aria-label="Workspace views">
   <button class="vtab active" data-view="single" data-num="01" role="tab" type="button">Single check</button>
   <button class="vtab" data-view="bulk" data-num="02" role="tab" type="button">Bulk screen &amp; email</button>
+  <button class="vtab" data-view="interviews" data-num="03" role="tab" type="button">Interview scheduler</button>
 </nav>
 
 <!-- ============================ SINGLE ============================ -->
@@ -185,6 +186,29 @@
 
 </div>
 
+<!-- ============================ INTERVIEW SCHEDULER ============================ -->
+<div class="layout interviews-layout" id="view-interviews" hidden>
+  <section class="panel iv-rail">
+    <div class="panel-head">
+      <h2><span class="step">01</span> Interview scheduler</h2>
+    </div>
+    <div class="iv-rail-stats" id="ivStats"></div>
+    <p class="muted small" style="margin-top:12px">Only candidates marked <strong>Selected</strong> are shown here. Rejected and pending candidates never appear in this section.</p>
+    <p class="muted tiny" style="margin-top:10px">Each scheduled meeting link includes the interview name and candidate name, for example <code>meet.jit.si/technical-interview-jane-smith-…</code>. The candidate receives the link and calendar invitation by email.</p>
+    <div class="iv-rail-actions">
+      <button class="ghost" id="btnGoSingle" type="button">Open Single check</button>
+      <button class="ghost" id="btnGoBulk" type="button">Open Bulk screen</button>
+    </div>
+  </section>
+  <section class="panel" id="interviewListPanel">
+    <div class="panel-head">
+      <h2><span class="step">02</span> Selected candidates</h2>
+      <span class="muted small" id="ivCount">0 selected</span>
+    </div>
+    <div id="ivSchedulerList"></div>
+  </section>
+</div>
+
 <footer class="footer">
   <span>Resume text is parsed in your browser · AI analysis sends only a redacted copy · PDF.js · Mammoth.js · fflate · No accounts required</span>
 </footer>
@@ -199,6 +223,7 @@
 <script src="privacy.js"></script>
 <script src="app.js"></script>
 <script src="bulk.js"></script>
+<script src="interviews.js"></script>
 <script>
 /* OCR adapter (Tesseract.js) — activated lazily.
    Tesseract is downloaded on demand, only when a PDF has no text layer (scanned).
