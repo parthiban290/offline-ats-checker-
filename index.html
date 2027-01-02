@@ -17,24 +17,46 @@
     </div>
   </div>
   <div class="topbar-actions">
+    <button class="ghost mobile-nav-toggle" id="mobileNavToggle" type="button" aria-controls="workspaceNav" aria-expanded="false" aria-label="Open navigation">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
     <button class="ghost" id="btnReset" type="button" title="Reset this page">Reset</button>
   </div>
 </header>
 
 <div class="app-shell">
-<aside class="viewtabs" role="tablist" aria-label="Workspace views" aria-orientation="vertical">
-  <span class="sidebar-label">Workspace</span>
-  <button class="vtab active" data-view="single" role="tab" type="button">Single check</button>
-  <button class="vtab" data-view="bulk" role="tab" type="button">Bulk screen &amp; email</button>
-  <button class="vtab" data-view="interviews" role="tab" type="button">Interview scheduler</button>
-  <button class="vtab" data-view="add-interview" role="tab" type="button">Add interviewer</button>
-  <span class="sidebar-note">Add interviewers, then schedule a candidate with one of them.</span>
+<div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+<aside class="viewtabs" id="workspaceNav" aria-label="Workspace navigation">
+  <div class="sidebar-head">
+    <span class="sidebar-label">Workspace</span>
+    <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-controls="workspaceNav" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">
+      <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+    </button>
+  </div>
+  <div class="vtab-list" role="tablist" aria-label="Workspace views" aria-orientation="vertical">
+    <button class="vtab active" id="tab-single" data-view="single" role="tab" aria-selected="true" aria-controls="view-single" type="button">
+      <span class="vtab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/></svg></span>
+      <span class="vtab-label">Single check</span>
+    </button>
+    <button class="vtab" id="tab-bulk" data-view="bulk" role="tab" aria-selected="false" aria-controls="view-bulk" type="button">
+      <span class="vtab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg></span>
+      <span class="vtab-label">Bulk screen &amp; email</span>
+    </button>
+    <button class="vtab" id="tab-interviews" data-view="interviews" role="tab" aria-selected="false" aria-controls="view-interviews" type="button">
+      <span class="vtab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg></span>
+      <span class="vtab-label">Interview scheduler</span>
+    </button>
+    <button class="vtab" id="tab-add-interview" data-view="add-interview" role="tab" aria-selected="false" aria-controls="view-add-interview" type="button">
+      <span class="vtab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg></span>
+      <span class="vtab-label">Add interviewer</span>
+    </button>
+  </div>
 </aside>
 
 <main class="view-stage">
 
 <!-- ============================ SINGLE ============================ -->
-<div class="layout" id="view-single">
+<div class="layout" id="view-single" role="tabpanel" aria-labelledby="tab-single">
 
   <section class="panel input-panel" id="inputPanel">
     <div class="panel-head">
@@ -95,7 +117,7 @@
 </div>
 
 <!-- ============================ BULK ============================ -->
-<div class="layout bulk-grid" id="view-bulk" hidden>
+<div class="layout bulk-grid" id="view-bulk" role="tabpanel" aria-labelledby="tab-bulk" hidden>
 
   <div class="rail">
     <section class="panel" id="bulkSetup">
@@ -193,87 +215,119 @@
 </div>
 
 <!-- ============================ INTERVIEW SCHEDULER ============================ -->
-<div class="layout interviews-layout" id="view-interviews" hidden>
-  <section class="panel iv-rail">
-    <div class="panel-head">
-      <h2>Interview scheduler</h2>
-    </div>
-    <div class="iv-rail-stats" id="ivStats"></div>
-    <div id="ivConfigStatus" class="iv-config-status" aria-live="polite"></div>
-    <p class="muted small" style="margin-top:12px">Only candidates marked <strong>Selected</strong> are shown here. Rejected and pending candidates never appear in this section.</p>
-    <p class="muted tiny" style="margin-top:10px">Choose an interview round/type and Google Meet or Jitsi Meet when scheduling. Both the candidate and interviewer receive the meeting link and calendar invitation by email. Google Meet links and saved Supabase records depend on the deployment configuration shown above.</p>
-    <div class="iv-rail-actions">
-      <button class="ghost" id="btnGoSingle" type="button">Open Single check</button>
-      <button class="ghost" id="btnGoBulk" type="button">Open Bulk screen</button>
-    </div>
-  </section>
-  <section class="panel" id="interviewListPanel">
-    <div class="panel-head">
-      <h2>Selected candidates</h2>
-      <span class="muted small" id="ivCount">0 selected</span>
-    </div>
-    <div id="ivSchedulerList"></div>
-  </section>
+<div class="layout scheduler-layout" id="view-interviews" role="tabpanel" aria-labelledby="tab-interviews" hidden>
+  <div class="scheduler-stack">
+    <section class="panel" id="ivSelectedPanel">
+      <div class="panel-head">
+        <h2>Selected candidates</h2>
+        <span class="muted small" id="ivCount">0 ready</span>
+      </div>
+      <div class="iv-rail-stats" id="ivStats"></div>
+      <div id="ivConfigStatus" class="iv-config-status" aria-live="polite"></div>
+      <div id="ivGoogleWarning" class="iv-warning" role="status" hidden></div>
+      <div id="ivSchedulerList"></div>
+      <details class="iv-manual-add" id="manualCandidateDetails">
+        <summary>Add candidate manually</summary>
+        <form id="manualCandidateForm" class="iv-grid" novalidate>
+          <label class="note">Candidate name<input class="inp" id="manualCandidateName" type="text" maxlength="120" placeholder="e.g. Jane Doe" required></label>
+          <label class="note">Candidate email<input class="inp" id="manualCandidateEmail" type="email" maxlength="254" placeholder="candidate@example.com" required></label>
+          <label class="note full">Role / position<input class="inp" id="manualCandidateRole" type="text" maxlength="160" placeholder="e.g. Backend Engineer"></label>
+          <div class="iv-inline-status full" id="manualCandidateStatus" aria-live="polite"></div>
+          <div class="iv-actions full"><button class="ghost" id="btnManualCandidate" type="submit">Add candidate</button></div>
+        </form>
+      </details>
+    </section>
+
+    <section class="panel" id="ivSchedulePanel" hidden>
+      <div class="panel-head">
+        <h2 id="ivScheduleTitle">Schedule interview</h2>
+        <button class="ghost small" id="btnCloseSchedule" type="button">Close</button>
+      </div>
+      <form id="ivScheduleForm" novalidate>
+        <input type="hidden" id="ivSchedCandidateId">
+        <div class="iv-grid">
+          <label class="note full">Candidate<input class="inp" id="ivSchedCandidate" type="text" readonly></label>
+          <label class="note">Interviewer<select class="inp" id="ivSchedInterviewer" required></select></label>
+          <label class="note">Round<input class="inp" id="ivSchedRound" type="text" list="ivRoundList" maxlength="120" placeholder="e.g. Technical Interview" required>
+            <datalist id="ivRoundList">
+              <option value="HR Interview"></option><option value="Technical Interview"></option><option value="System Design Interview"></option><option value="Managerial Interview"></option><option value="Final Interview"></option>
+            </datalist>
+          </label>
+          <label class="note">Interview date<input class="inp" id="ivSchedDate" type="date" required></label>
+          <label class="note">Start time<input class="inp" id="ivSchedTime" type="time" required></label>
+          <label class="note">Duration<select class="inp" id="ivSchedDuration">
+            <option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60" selected>60 minutes</option><option value="90">90 minutes</option><option value="120">120 minutes</option>
+          </select></label>
+          <label class="note">Time zone<input class="inp" id="ivSchedTimezone" type="text" list="ivTzList" maxlength="80" placeholder="Asia/Kolkata" required>
+            <datalist id="ivTzList">
+              <option value="UTC"></option><option value="Asia/Kolkata"></option><option value="Asia/Dubai"></option><option value="Asia/Singapore"></option><option value="Asia/Tokyo"></option><option value="Asia/Ho_Chi_Minh"></option><option value="Europe/London"></option><option value="Europe/Berlin"></option><option value="Europe/Paris"></option><option value="America/New_York"></option><option value="America/Chicago"></option><option value="America/Denver"></option><option value="America/Los_Angeles"></option><option value="Australia/Sydney"></option>
+            </datalist>
+          </label>
+          <label class="note">Send invite date<input class="inp" id="ivSchedSendDate" type="date" required></label>
+          <label class="note">Send invite time<input class="inp" id="ivSchedSendTime" type="time" required></label>
+          <label class="note full">Meeting provider<select class="inp" id="ivSchedProvider">
+            <option value="google" selected>Google Meet</option>
+            <option value="jitsi">Jitsi Meet</option>
+          </select></label>
+        </div>
+        <p class="muted tiny" id="ivScheduleHint">Google Meet creates a Google Calendar event with a Meet link. Both the candidate and interviewer receive the invitation when it is sent.</p>
+        <div id="ivSchedError" class="iv-inline-error" role="alert" hidden></div>
+        <div class="iv-actions">
+          <button class="ghost" id="ivSchedCancel" type="button">Cancel</button>
+          <button class="primary" id="ivSchedSubmit" type="submit">Schedule interview</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel" id="ivAddedPanel">
+      <div class="panel-head">
+        <h2>Added interviews</h2>
+        <span class="muted small" id="ivAddedCount">0 interviews</span>
+      </div>
+      <div id="ivInterviewList"></div>
+    </section>
+  </div>
 </div>
 
 <!-- ============================ ADD INTERVIEWER ============================ -->
-<div class="layout add-interview-layout" id="view-add-interview" hidden>
-  <section class="panel iv-rail">
+<div class="layout add-interview-layout" id="view-add-interview" role="tabpanel" aria-labelledby="tab-add-interview" hidden>
+  <section class="panel">
     <div class="panel-head">
       <h2>Add interviewer</h2>
     </div>
     <p class="muted small">Save an interviewer's name, role, and email. Saved interviewers can be selected when scheduling any candidate.</p>
     <form id="interviewerForm" class="iv-person-form" novalidate>
+      <input type="hidden" id="interviewerId">
       <label class="note">Interviewer name<input class="inp" id="interviewerName" type="text" maxlength="120" placeholder="e.g. Priya Sharma" required></label>
       <label class="note">Role<input class="inp" id="interviewerRole" type="text" maxlength="120" placeholder="e.g. Engineering Manager" required></label>
       <label class="note">Email<input class="inp" id="interviewerEmail" type="email" maxlength="254" placeholder="priya@company.com" required></label>
       <div id="interviewerFormStatus" class="iv-inline-status" aria-live="polite"></div>
-      <button class="primary" id="btnAddInterviewer" type="submit">Add interviewer</button>
+      <div class="iv-form-actions">
+        <button class="ghost" id="btnCancelInterviewerEdit" type="button" hidden>Cancel edit</button>
+        <button class="primary" id="btnSaveInterviewer" type="submit">Add interviewer</button>
+      </div>
     </form>
-    <div class="panel-head mt">
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
       <h2>Saved interviewers</h2>
       <span class="muted small" id="interviewerCount">0 saved</span>
     </div>
+    <p class="muted small">Saved to your database and available in the interview scheduler. Interviewers with upcoming interviews cannot be deleted until those interviews are cancelled.</p>
+    <div id="interviewerListStatus" class="iv-inline-status" aria-live="polite"></div>
     <div id="interviewerList"></div>
-    <div id="manualConfigStatus" class="iv-config-status" aria-live="polite" style="margin-top:14px"></div>
-    <p class="muted tiny" style="margin-top:12px">Saved interviewers stay in this browser. Meeting links, dual invite emails, .ics attachments, and optional Supabase saving work the same as the scheduler.</p>
   </section>
-
-  <div class="add-interview-side">
-    <section class="panel" id="manualSchedulePanel">
-      <div class="panel-head">
-        <h2>Select candidate &amp; interviewer</h2>
-      </div>
-      <p class="muted small">Choose a Selected candidate from Single check or Bulk screen, or enter a candidate manually. Then pick a saved interviewer and schedule.</p>
-      <div class="iv-grid">
-        <label class="note full">Candidate<select class="inp" id="manualCandidateSelect"><option value="">Choose a candidate…</option></select></label>
-        <label class="note full" id="manualCandidateNameWrap" hidden>Candidate name<input class="inp" id="manualCandidateName" type="text" maxlength="120" placeholder="Candidate name"></label>
-        <label class="note" id="manualCandidateEmailWrap" hidden>Candidate email<input class="inp" id="manualCandidateEmail" type="email" maxlength="254" placeholder="candidate@example.com"></label>
-        <label class="note" id="manualCandidateRoleWrap" hidden>Role / position<input class="inp" id="manualCandidateRole" type="text" maxlength="160" placeholder="e.g. Backend Engineer"></label>
-        <label class="note full">Interviewer<select class="inp" id="manualInterviewerSelect"></select></label>
-      </div>
-      <p class="muted tiny" id="manualPickerHint">Add an interviewer first, then choose a candidate to schedule.</p>
-      <div id="manualPickerError" class="iv-inline-error" hidden></div>
-      <button class="primary" id="btnAddInterview" type="button">Schedule interview</button>
-    </section>
-
-    <section class="panel" id="manualInterviewPanel">
-      <div class="panel-head">
-        <h2>Added interviews</h2>
-        <span class="muted small" id="manualCount">0 added</span>
-      </div>
-      <div id="manualInterviewList"></div>
-    </section>
-  </div>
 </div>
 
 </main>
 </div>
 
 <footer class="footer">
-  <span>Resume text is parsed in your browser · AI analysis sends only a redacted copy · PDF.js · Mammoth.js · fflate · No accounts required</span>
+  <span>Resume text is parsed in your browser and never stored · Candidate and interview records are saved in your own PostgreSQL database · AI analysis sends only a redacted copy · PDF.js · Mammoth.js · fflate · No accounts required</span>
 </footer>
 
+<div id="toastRoot" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 <div id="modalRoot"></div>
 
 <!-- Vendored, local copies. Classic scripts so the page works from file:// with no server. -->

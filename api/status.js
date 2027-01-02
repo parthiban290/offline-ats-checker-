@@ -1,20 +1,18 @@
 /* Vercel serverless function: GET /api/status
-   Reports whether outcome-email sending is configured on the host. */
+   Reports safe configuration and connection state. Never returns credentials. */
 'use strict';
 
 const AI = require('./analyze.js')._internals;
-const INTERVIEW = require('./interview.js')._internals;
+const DB = require('../lib/db.js');
+const Google = require('../lib/google.js');
 
-function cors(res) {
+module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-}
-
-module.exports = async function handler(req, res) {
-  cors(res);
-  if (req.method === 'OPTIONS') { res.status(204).end(); return; }
-  if (req.method !== 'GET') { res.status(405).json({ error: 'GET only' }); return; }
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'OPTIONS') { res.statusCode = 204; res.end(); return; }
+  if (req.method !== 'GET') { res.statusCode = 405; res.setHeader('Allow', 'GET, OPTIONS'); res.end(JSON.stringify({ error: 'GET only' })); return; }
 
   const brevo = !!(process.env.BREVO_API_KEY || '').trim();
   const resend = !!(process.env.RESEND_API_KEY || '').trim();
@@ -34,7 +32,12 @@ module.exports = async function handler(req, res) {
     message = 'BREVO_SENDER_EMAIL is missing in Vercel Environment Variables.';
   }
 
-  res.status(200).json({
+  const google = Google.googleStatus(process.env);
+  const database = await DB.status(process.env);
+
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify({
     configured: configured && (mode !== 'brevo' || !!from),
     from,
     fromName,
@@ -42,7 +45,18 @@ module.exports = async function handler(req, res) {
     mode,
     dryRun: String(process.env.DRY_RUN || '').toLowerCase() === 'true',
     ai: AI.publicAiStatus(process.env),
-    meeting: INTERVIEW.meetingStatus(process.env),
-    database: INTERVIEW.databaseStatus(process.env)
-  });
+    meeting: {
+      provider: 'google',
+      label: 'Google Meet',
+      configured: google.configured,
+      message: google.message,
+      options: [
+        { value: 'google', label: 'Google Meet', available: google.configured },
+        { value: 'jitsi', label: 'Jitsi Meet', available: true }
+      ]
+    },
+    google: google,
+    database: database,
+    cron: { configured: !!String(process.env.CRON_SECRET || '').trim() }
+  }));
 };

@@ -1,6 +1,6 @@
 # Deploy to Vercel — exact steps
 
-This app is a **static website plus small serverless API functions** (`api/status`, `api/analyze`, `api/send`). There is no framework or build step.
+This app is a **static website plus serverless API functions**: `api/status`, `api/analyze`, `api/send`, `api/candidates`, `api/interviewers`, `api/interviews`, and `api/send-due`. There is no framework or build step. `vercel.json` gives `api/analyze`, `api/interviews`, and `api/send-due` up to 60 seconds.
 
 - **Framework: Other / No framework** — correct.
 - **"Possible configuration mismatch"** may appear because the repo contains `package.json` and `index.html`. It is harmless; Vercel still deploys the static site and `/api/*` functions.
@@ -39,13 +39,29 @@ AI analysis is required for Single check and Bulk screening. Without a provider 
 - Legacy Perchance (`PERCHANCE_API_URL` + `PERCHANCE_API_KEY`) and FreeLLMAPI (`FREELLMAPI_API_KEY` + `FREELLMAPI_BASE_URL`) remain optional fallbacks only when no direct provider key is set; they also require public HTTPS URLs on Vercel.
 - Never paste keys into chat, source code, or commits. The key is read only by `/api/analyze` and never reaches the browser.
 
-### Optional — interview meeting links (Google Meet or Jitsi Meet)
+### Required — PostgreSQL candidate and interview database
 
-Scheduling a Selected candidate emails the interview invitation with an `.ics` calendar attachment to **both the candidate and the interviewer**.
+All candidate, interviewer, and interview records are saved in PostgreSQL. The app requires `DATABASE_URL` for the **Interview scheduler** and **Add interviewer** views; it does not fall back to browser storage.
 
-**Jitsi Meet (no account):** works by default. Rooms include the interview name and candidate name followed by a random suffix (for example `https://meet.jit.si/technical-interview-jane-doe-<random>`). Add `MEETING_BASE_URL` (HTTPS) to use a self-hosted Jitsi base.
+| Key | Value | Environment |
+|-----|-------|-------------|
+| `DATABASE_URL` | PostgreSQL connection string, including SSL parameters required by your provider | Production, Preview, Development |
 
-**Google Meet (Calendar API):** add these server-side variables to make Google Meet the default provider (and selectable per interview in the scheduler modal). The scheduler also lets you pick Jitsi per interview or keep `MEETING_PROVIDER=jitsi` as the default.
+Create a PostgreSQL database (local PostgreSQL, Supabase, Neon, or another host), then apply the schema once:
+
+```bash
+psql "$DATABASE_URL" -f db/schema.sql
+```
+
+- With **Supabase**: open the project's **SQL Editor**, paste the contents of `db/schema.sql`, and run it. Copy the Postgres **connection string** from **Project Settings → Database**. Use the pooled connection string for the app's `DATABASE_URL` and the direct connection for running schema/DDL when required.
+- With **Neon**: run `psql` with the project's direct connection string to apply `db/schema.sql`, then set `DATABASE_URL` to the pooled connection string.
+- The schema creates `public.candidates`, `public.interviewers`, and `public.interviews`, plus constraints, indexes, and enabled RLS with no public policies. The server connects with `DATABASE_URL` using a single pooled connection per serverless instance (`max: 1`).
+- Never prefix `DATABASE_URL` with `NEXT_PUBLIC_` or expose it in frontend code. The browser only calls same-origin `/api/*` routes.
+- There are no database migration scripts beyond `db/schema.sql`; re-running it is safe for the current tables and indexes.
+
+### Required — Google Calendar / Google Meet
+
+Scheduling requires Google Calendar. Both **Google Meet** (default) and **Jitsi Meet** create an event on the configured Google calendar, because Google Calendar sends the invitation to both attendees. The app creates one event per interview and sends invitations/updates through Google Calendar with `sendUpdates=all`. There is no separate interview-email send through Brevo/Resend/SMTP.
 
 | Key | Value | Environment |
 |-----|-------|-------------|
@@ -53,7 +69,7 @@ Scheduling a Selected candidate emails the interview invitation with an `.ics` c
 | `GOOGLE_CLIENT_SECRET` | OAuth 2.0 Web client secret | Production, Preview, Development |
 | `GOOGLE_REFRESH_TOKEN` | Refresh token for the Google account/calendar that creates events | Production, Preview, Development |
 | `GOOGLE_CALENDAR_ID` | optional; defaults to `primary` | Production, Preview, Development |
-| `MEETING_PROVIDER` | optional: `google` or `jitsi` (default: `google` when Google credentials exist, otherwise `jitsi`) | Production, Preview, Development |
+| `MEETING_BASE_URL` | optional self-hosted Jitsi HTTPS base; defaults to `https://meet.jit.si` | Production, Preview, Development |
 
 Google OAuth setup (one-time):
 
@@ -61,57 +77,40 @@ Google OAuth setup (one-time):
 2. Configure the OAuth consent screen. Add the scope `https://www.googleapis.com/auth/calendar.events` and add your Google account as a test user if the app is in Testing.
 3. Create **Credentials → OAuth client ID → Web application**. Add `https://developers.google.com/oauthplayground` as an authorized redirect URI if you will use the OAuth Playground to mint the refresh token.
 4. Open https://developers.google.com/oauthplayground → gear icon → enable **Use your own OAuth credentials** → paste your client ID and secret. In Step 1 enter `https://www.googleapis.com/auth/calendar.events`, authorize with the Google account whose calendar should host the events, then exchange the code in Step 2 and copy the **Refresh token**.
-5. Add the three Google variables (and optional calendar ID) in Vercel for all environments, then **Redeploy**.
+5. Add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, and optional `GOOGLE_CALENDAR_ID` in Vercel for all environments, then **Redeploy**.
 6. Important: an OAuth app left in **Testing** for an external personal Gmail account gets refresh tokens that expire after about 7 days. For ongoing use, use a Google Workspace **Internal** app or publish/verify the OAuth app. If Google returns `invalid_grant`, generate a new `GOOGLE_REFRESH_TOKEN` and update Vercel.
 
-The app creates a Calendar event with `conferenceData.createRequest` (Meet conference), adds the candidate and interviewer as attendees, and sends its own invitation emails from the configured email sender (`sendUpdates=none` avoids duplicate Google emails). Google Meet links are generated by Google and are random; unlike Jitsi they do not contain the candidate/interview name.
+How delivery works:
 
-### Optional — save interviews in Supabase (free tier)
+- **Google Meet:** the Calendar event includes `conferenceData.createRequest` (`hangoutsMeet`); the server extracts the Google-generated Meet link. Meet links are random and do not contain candidate or interviewer names.
+- **Jitsi Meet:** the server creates a room URL containing the round, candidate name, and part of the interview ID, then stores it as the Calendar event location. Set `MEETING_BASE_URL` only if you use a self-hosted Jitsi instance.
+- **Invitations:** the candidate and interviewer are both Calendar attendees. Creation, successful retries, and cancellation use `sendUpdates=all`. A failed delivery keeps the event ID and retries by updating that event, never by creating a duplicate.
+- **Timing:** creating an interview with a send time in the past/present attempts immediate delivery. A future send time leaves the interview `pending` until `/api/send-due` runs.
+- **`DRY_RUN`:** this applies to outcome emails from `/api/send` only. It does **not** stop Calendar invitations, database writes, or interview status changes.
 
-Scheduling works without a database (details stay in the browser session). To persist interview records, create a free Supabase project (https://supabase.com), open **SQL Editor**, and run:
+### Required — scheduled invitation sender
 
-```sql
-create table if not exists public.interviews (
-  id bigint generated by default as identity primary key,
-  created_at timestamptz not null default now(),
-  event_uid text not null unique,
-  provider text not null,
-  meet_link text not null,
-  calendar_event_id text,
-  calendar_html_link text,
-  interview_name text not null,
-  candidate_name text not null,
-  candidate_email text not null,
-  interviewer_name text,
-  interviewer_email text not null,
-  role text,
-  company text,
-  scheduled_start timestamptz not null,
-  scheduled_end timestamptz not null,
-  timezone text not null,
-  duration_minutes integer not null,
-  notes text,
-  email_status jsonb not null default '[]'::jsonb,
-  status text not null default 'scheduled'
-);
-alter table public.interviews enable row level security;
-```
-
-Then add these Vercel variables for all environments and redeploy:
+Future-dated interview invitations need a scheduler to call the protected endpoint. Add:
 
 | Key | Value | Environment |
 |-----|-------|-------------|
-| `SUPABASE_URL` | `https://YOUR-PROJECT.supabase.co` (Project Settings → API) | Production, Preview, Development |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase **service_role / secret** key (server-only; never the anon key) | Production, Preview, Development |
+| `CRON_SECRET` | long random string, for example from `openssl rand -hex 32` | Production, Preview, Development |
 
-- RLS stays enabled with no public policies; `/api/interview` writes with the server-side service role key, which bypasses RLS. Never put the service role key in frontend code.
-- View saved rows in Supabase **Table Editor → interviews**. Each row stores candidate/interviewer names and emails, interview round, schedule, Meet link, provider, per-recipient email status, and `scheduled` or `invite_failed`.
-- A database failure does not hide a successfully created meeting/email: the response reports the database error so the user can still copy the link.
-- Free-tier note: Supabase free projects can pause after about a week without activity; Neon is a comparable free Postgres alternative, but this app's built-in persistence uses Supabase REST.
+Configure an external scheduler (GitHub Actions scheduled workflow, cron-job.org, or your own cron) to call every 1–5 minutes:
 
-### Optional — email sending
+```bash
+curl -fsS -H "Authorization: Bearer $CRON_SECRET" \
+  https://YOUR-DEPLOYMENT.vercel.app/api/send-due
+```
 
-Email sending and exports are optional; analysis works without email configuration. To send real email from the app:
+- The endpoint accepts `GET` or `POST`; it requires exactly `Authorization: Bearer <CRON_SECRET>` and returns `401` otherwise.
+- Each call claims at most five due `pending` interviews (or stale `sending` rows older than 10 minutes) with `FOR UPDATE SKIP LOCKED`, then creates/updates their Calendar events.
+- `vercel.json` intentionally has no `crons` entry: Vercel's built-in cron does not send a custom `Authorization` header. Use an external caller that can set the Bearer header, and keep `CRON_SECRET` only in server-side environment variables and the scheduler's secret store.
+- Without this caller, future invitations stay `pending` indefinitely unless you retry them from the UI after a failure. The status panel shows whether `CRON_SECRET` is configured.
+
+### Optional — outcome emails
+
+Outcome emails (Selected/Rejected messages from Bulk or Single) are optional and independent of interview invitations. `DRY_RUN=true` makes `/api/send` report success without delivering anything; it does not affect scheduling.
 
 **Recommended — Brevo:**
 
@@ -122,7 +121,7 @@ Email sending and exports are optional; analysis works without email configurati
 | `BREVO_SENDER_NAME` | `HR Team` (optional) | Production, Preview, Development |
 | `DRY_RUN` | `true` for testing, then `false` | Production, Preview, Development |
 
-**Or Resend:** `RESEND_API_KEY` and a verified sender domain.
+**Or Resend:** `RESEND_API_KEY` and a verified sender (`BREVO_SENDER_EMAIL` or `EMAIL_FROM`).
 
 **Or SMTP:**
 
@@ -150,9 +149,9 @@ Click **Deploy** and wait 30–60 seconds. You will get a URL like:
 https://offline-ats-checker-abc123.vercel.app
 ```
 
-The static page parses resumes inside the browser and calls same-origin `/api/status`, `/api/analyze`, `/api/send`, and `/api/interview`.
+The static page calls same-origin `/api/status`, `/api/analyze`, `/api/send`, `/api/candidates`, `/api/interviewers`, `/api/interviews`, and `/api/send-due` (the last one from your scheduler, not the browser).
 
-## 4. Get a Brevo API key (optional email)
+## 4. Get a Brevo API key (optional outcome email)
 
 1. Sign up at https://www.brevo.com
 2. Verify sender: **Settings → Senders & Domains → Add a sender**
@@ -162,26 +161,49 @@ The static page parses resumes inside the browser and calls same-origin `/api/st
 ## 5. Test first
 
 1. Open the Vercel URL.
-2. Confirm AI is configured: the Single check hint should be ready and **Analyze resume** should enable when a valid JD + resume are loaded. If it reports not configured, add `AI_API_KEY` for all environments and redeploy.
-3. Optional email check: in **Bulk screen & email**, the Emails panel should show `Email ready ... (DRY RUN)` when `DRY_RUN=true`.
-4. Add a valid JD and a small test resume/ZIP, run analysis, and confirm scores/decisions appear correctly in Single and Pending → Selected/Rejected in Bulk.
-5. If testing email, click **Send outcome emails**, review the checklist, confirm, and verify the log reports `dry run - not sent`.
-6. Test limits: JD must be 20–12,000 chars; resumes must be 40–16,000 chars. Bulk resumes outside the range stay Pending with `RESUME_LIMIT`.
+2. Check `GET https://YOUR-DEPLOYMENT/api/status`: `database.status` should be `connected`, `google.configured` should be `true`, `cron.configured` should be `true`, and `ai.configured` should be `true` (the response never contains secret values).
+3. Open **Add interviewer**, add a test interviewer, then edit and confirm the changes persist.
+4. Add a test candidate from a Single/Bulk Selected result or **Add candidate manually**, then open **Interview scheduler** and confirm the candidate appears in the waiting list with the correct summary counts.
+5. Schedule an interview with a future start and a **future invite send time**. Confirm the row appears in **Added interviews** as Pending.
+6. Run the scheduler `curl` command against `/api/send-due` and confirm the response reports `processed`/`sent` and the invitation changes to Sent. Check the Calendar event and both attendees' inboxes/calendars.
+7. Schedule a second interview with a send time already due (present or past) and confirm immediate delivery. Try cancelling an interview and confirm the Calendar event is removed. Try deleting an interviewer with an upcoming interview and confirm it is blocked.
+8. If testing outcome emails, confirm the Emails panel shows `Email ready ... (DRY RUN)` when `DRY_RUN=true`, send a test, and verify the log reports `dry run - not sent`.
+9. Test limits: JD must be 20–12,000 chars; resumes must be 40–16,000 chars. Bulk resumes outside the range stay Pending with `RESUME_LIMIT`.
 
-**Single resume email:** after analysis, use the result's candidate/email tools to choose the outcome, correct the email address if needed, and send.
+**Single resume email:** after analysis, use the result's candidate/email tools to choose the outcome, correct the email address if needed, and send. This sends an outcome email, not an interview invitation.
 
 ## 6. Go live
 
 1. Vercel → **Project Settings → Environment Variables**
-2. Edit `DRY_RUN` → `false`
-3. **Deployments → Redeploy** using existing source
-4. Emails now send through Brevo/Resend/SMTP. Keep API keys secret and rotate them if exposed.
+2. Confirm `DATABASE_URL`, Google OAuth variables, `CRON_SECRET`, and `AI_API_KEY` are set for Production.
+3. Optionally set `DRY_RUN=false` for real outcome emails.
+4. **Deployments → Redeploy** using existing source.
+5. Confirm the external scheduler is active and calling `/api/send-due` with the Bearer secret.
+6. Keep all credentials secret and rotate them if exposed.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---------|-----|
 | "Possible configuration mismatch" | Harmless for this static app + `api/` functions |
+| "Database is not configured" | Add `DATABASE_URL` for all environments and redeploy |
+| "Database schema is missing or outdated" | Run `db/schema.sql` against the database used by `DATABASE_URL` |
+| "Could not connect to the database" | Check `DATABASE_URL`, host/port/password, SSL settings, provider project status, and connection limits |
+| Scheduler says database unavailable | Check `/api/status` → `database`; apply `db/schema.sql`; ensure the pooled URL is reachable from Vercel |
+| "A record with this email already exists" | Interviewer emails are unique; edit the existing interviewer instead |
+| "Cannot delete ... because they have an upcoming interview" | Cancel the upcoming interview first, then delete the interviewer |
+| Candidate is missing from the scheduler | Candidate must be `selected` or `interviewed` (not rejected or already scheduled). Re-mark them Selected or use **Add candidate manually** |
+| "This candidate is already scheduled" | Cancel the current interview before scheduling another round |
+| "Rejected candidates cannot be scheduled" | Move the candidate to Selected in Single/Bulk and wait for sync, or add them manually as Selected |
+| Candidate/interviewer overlap error | Choose a non-overlapping time; cancelled interviews do not block |
+| "Google Calendar is not configured" | Add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` for all environments and redeploy; check `/api/status` |
+| Google error `invalid_grant` | Refresh token expired/revoked; regenerate `GOOGLE_REFRESH_TOKEN` (Testing-mode tokens expire after ~7 days) and redeploy |
+| "Google Calendar could not create the calendar event" | Confirm Google Calendar API is enabled, the account has Meet access, and `GOOGLE_CALENDAR_ID` is accessible |
+| Invites stay Pending past their send time | Confirm `CRON_SECRET` is set and the external scheduler is calling `/api/send-due` with `Authorization: Bearer ...`; inspect the JSON response |
+| `401 Unauthorized` from `/api/send-due` | Scheduler header does not match `CRON_SECRET` |
+| `503 CRON_NOT_CONFIGURED` from `/api/send-due` | Add `CRON_SECRET` and redeploy |
+| "The invitation could not be sent" / Failed row | Read the error on the card; fix Google/Calendar access, then click **Retry invite** |
+| "currently being sent" when cancelling | Wait a moment and retry cancel |
 | "AI analysis is not configured" | Add `AI_API_KEY` (or alias) for all environments and redeploy; check `/api/status` |
 | "AI provider rejected the API key" | Verify the key value and `AI_PROVIDER`; redeploy after editing |
 | "Could not find the configured model" | Check `AI_MODEL`/`AI_PROVIDER` or remove `AI_MODEL` to use the default |
@@ -192,12 +214,8 @@ The static page parses resumes inside the browser and calls same-origin `/api/st
 | "must use HTTPS on Vercel" | Use a full `https://...` base URL with no credentials/query/fragment |
 | "AI returned an incomplete analysis" | Provider output missed required fields or was malformed; retry. Check model quality/limits |
 | Identifying details still sent to AI | Redaction is best-effort; remove company names, addresses, or unusual names from source text before analysis |
-| Email button grey after screening | No analyzed candidate has a valid email, or email is not configured; check status line |
-| Google Meet error `invalid_grant` | Refresh token expired/revoked; regenerate `GOOGLE_REFRESH_TOKEN` (Testing-mode tokens expire after ~7 days) and redeploy |
-| Google Meet option disabled | Add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` for all environments and redeploy; check `/api/status` |
-| `Google Calendar could not create the calendar event` | Confirm Google Calendar API is enabled, the account has Meet access, and `GOOGLE_CALENDAR_ID` is accessible |
-| Interview not shown in Supabase | Add `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`, run the `interviews` table SQL, and redeploy; check the result modal's Database field |
-| "Email sending is not configured yet" | Add email environment variables for all environments and redeploy |
+| Outcome email button grey after screening | No analyzed candidate has a valid email, or email is not configured; check status line |
+| "Email sending is not configured yet" | Add outcome-email environment variables for all environments and redeploy |
 | Smart App Control on laptop | Use the hosted Vercel URL instead of local `.bat` files |
 | ZIP upload error | Use `.zip` with PDF/DOCX/TXT files; legacy `.doc` and scanned PDFs without OCR are unsupported |
 | External AI takes up to a minute | Upstream is capped at 55 s and the Vercel function at 60 s per request; Bulk runs up to 3 concurrent requests |

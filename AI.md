@@ -28,18 +28,57 @@ Failure handling in Bulk:
 - Unfinished candidates remain in **Pending** with an explicit error/stopped status; there is no local score fallback.
 - Per-candidate failures are shown on the card and can be retried with **Retry failed AI**.
 
-## Interview scheduling (Selected candidates)
+## Interview scheduling and candidate records
 
-The workspace sidebar provides **Single check**, **Bulk screen & email**, **Interview scheduler**, and **Add interviewer** views. It is a wider compact card on desktop and a horizontal scrollable nav on mobile, with no numeric step labels. Selected candidates get a **Schedule interview** action in the single result and on Selected bulk cards, plus the **Interview scheduler** view that lists only Selected candidates from the current Single/Bulk session (Rejected and Pending never appear there).
+The workspace sidebar provides **Single check**, **Bulk screen & email**, **Interview scheduler**, and **Add interviewer** views. It is a collapsible card-style sidebar on desktop and a slide-out drawer with backdrop at 860px and below, with no numeric step labels.
 
-The **Add interviewer** view keeps a browser-local interviewer directory under `ats.interviewers.v1` (name, role, email; adding an existing email updates that profile). Users then choose a Selected candidate from Single check/Bulk screen or enter a candidate manually, pick a saved interviewer, and open the shared schedule modal. The modal also has a saved-interviewer selector (or manual entry) and an optional interviewer role, and sends them through the same `/api/interview` flow; `/api/interview` validates `interviewerRole` and includes it in the response, emails, and `.ics`. Interviews created from this view are stored under `ats.manualInterviews.v1` and support copy/open, reschedule, and remove. The user chooses an interview type/round (common presets or custom text), date, time, IANA timezone, duration, role, meeting provider, and optional notes.
+### PostgreSQL records
 
-`POST /api/interview` validates everything, converts the local wall-clock time to UTC, and creates either:
+Candidate, interviewer, and interview data is stored in PostgreSQL through server-side functions using `DATABASE_URL`:
 
-- **Jitsi Meet** (default when Google credentials are absent, or when selected/forced with `MEETING_PROVIDER=jitsi`): a unique room whose name includes interview + candidate + random suffix, for example `https://meet.jit.si/technical-interview-jane-doe-<random>`. Optional `MEETING_BASE_URL` supports a self-hosted Jitsi base.
-- **Google Meet** (default when `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REFRESH_TOKEN` exist, or when `meetingProvider: "google"` is requested): exchange the refresh token at Google OAuth, insert a Google Calendar event with `conferenceData.createRequest` (`type: "hangoutsMeet"`, `conferenceDataVersion=1`, `sendUpdates=none`), optionally poll the event if the conference is pending, and return the Google-generated Meet link plus calendar event references. Google Meet codes are random and do not include names.
+- `public.candidates` stores name, normalized lowercase email (unique), role, AI score, and status (`selected`, `scheduled`, `interviewed`, `rejected`). No resume text or extracted resume content is stored.
+- Single/Bulk AI decisions and manual lane changes upsert the candidate by email. A candidate marked Selected from a rejected state is stored as selected; marking Rejected stores rejected. Re-marking a scheduled or interviewed candidate as Selected preserves the status.
+- `public.interviewers` stores name, role, and unique email. **Add interviewer** creates, edits, and deletes records; an interviewer with an upcoming non-cancelled interview cannot be deleted.
+- `public.interviews` stores candidate/interviewer references plus interviewer snapshots, round, start/end/send times, timezone, provider, status, Meet link, Google Calendar event ID, error, and timestamps. Times are stored as UTC timestamps; the original IANA timezone is stored for display and calendar input.
 
-It builds a `METHOD:REQUEST` `.ics` attachment with **both candidate and interviewer as attendees**, then sends two emails through the same Brevo/Resend/SMTP configuration as `/api/send`: one to the candidate and one to the interviewer. The response includes the join link, provider, interviewer details, per-recipient email results (`emails`), and the legacy candidate `email` object. If one recipient fails, the link is still returned with HTTP 502 and per-recipient status. The UI shows the scheduled interview in the scheduler view, on the card, and in Details; interviews scheduled from **Add interviewer** appear in its Added interviews list. Scheduling from the selected-candidate flow is saved in the browser session only unless optional Supabase variables (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`) are configured; interviews added through **Add interviewer** are also kept in browser localStorage. When Supabase is configured, `/api/interview` inserts a row into `public.interviews` after attempting the emails and reports `{database:{configured,saved,...}}`. Database failure never hides a created link or sent emails. See `DEPLOY.md` for the Google OAuth steps and Supabase SQL.
+`db/schema.sql` defines the tables, check constraints, partial unique index on `google_event_id`, overlap lookup indexes, and enabled RLS with no public policies. Apply it once before using scheduling.
+
+### Scheduler behavior
+
+The **Interview scheduler** lists waiting candidates from PostgreSQL: `selected` and `interviewed` only. Rejected candidates and candidates with an upcoming scheduled interview are excluded. Summary counts show waiting, scheduled, and interviewed candidates. A candidate can also be added manually as Selected from the scheduler view.
+
+Scheduling from a Single result, Bulk Selected card, or the scheduler opens the same form: saved candidate, saved interviewer, round, interview date and start time, IANA timezone, duration, invite send date and time, and provider (`google` or `jitsi`). The server validates all fields and checks for overlapping non-cancelled interviews for both the candidate and interviewer.
+
+- `POST /api/interviews` requires `DATABASE_URL` and configured Google Calendar credentials, even when Jitsi Meet is selected. It creates the interview as `pending`, marks the candidate `scheduled`, and rejects rejected candidates, already-scheduled candidates, past start times, invalid timezones/durations, and overlaps.
+- A future `sendAt` leaves the row `pending` for `/api/send-due`. A `sendAt` at or before the current time attempts delivery immediately and returns the resulting status.
+- `POST /api/candidates` upserts candidate decisions; `GET /api/candidates` refreshes time-based candidate statuses and returns waiting candidates plus summary counts.
+- `GET/POST/PATCH/DELETE /api/interviewers` manages the interviewer directory. `PATCH` and `DELETE` use `?id=<uuid>`.
+- `GET /api/interviews` lists interviews (with optional `limit`); `GET /api/interviews?id=<uuid>` returns one. `PATCH /api/interviews?id=<uuid>` with `{ "action": "retry" }` retries a failed invitation. `DELETE /api/interviews?id=<uuid>` cancels the interview.
+
+Candidate status transitions are refreshed from interview times before scheduler reads/writes: upcoming non-cancelled interviews make a non-rejected candidate `scheduled`; with only ended non-cancelled interviews the candidate becomes `interviewed`; with none, a previously scheduled/interviewed candidate returns to `selected`. Rejected candidates are never changed by refresh.
+
+### Google Calendar and invitations
+
+Delivery is performed by `lib/google.js` and `lib/interview-pipeline.js`:
+
+- One Google Calendar event is created per interview with the candidate and interviewer as attendees and the round/timezone details in the event.
+- **Google Meet** (default) adds a `conferenceData.createRequest` with `hangoutsMeet`; the server polls the event if the Meet link is still pending and stores the Google-generated link.
+- **Jitsi Meet** creates a deterministic room URL from the round, candidate name, and part of the interview ID, using `MEETING_BASE_URL` or `https://meet.jit.si`, and stores it as the calendar event location. Google Calendar is still required.
+- Calendar create, update, and delete requests use `sendUpdates=all`, so Google Calendar sends invitations/updates/cancellations to both attendees. There is no separate interview invitation sent through `/api/send`.
+- Retries reuse the stored `google_event_id` and update the existing event; they never create a duplicate event. Failed delivery keeps the event reference for the next retry.
+- Cancelling a non-cancelled interview removes its Calendar event when present, marks the row `cancelled`, and refreshes candidate status. A row currently `sending` cannot be cancelled until its 10-minute stale window passes.
+
+### Scheduled sending
+
+`/api/send-due` (also routed by local `server.js`) is protected by `Authorization: Bearer <CRON_SECRET>` and accepts `GET` or `POST`:
+
+- Claims at most five due interviews per call: `pending` rows with `send_at <= now()`, plus stale `sending` rows whose `updated_at` is older than 10 minutes.
+- Uses `FOR UPDATE SKIP LOCKED` so overlapping scheduler calls do not claim the same row.
+- Delivers each claimed row, updates it to `sent` or `failed`, and returns `processed`, `sent`, `failed`, and per-interview results.
+- `CRON_SECRET` must be configured in server environment variables. Configure an external scheduler to call the endpoint every few minutes with the Bearer header; `vercel.json` does not configure a built-in Vercel cron because those invocations cannot carry a custom Authorization header.
+- `DRY_RUN` applies only to outcome emails from `/api/send`. It does not stop Google Calendar delivery, interview status changes, or database writes.
+
+`/api/status` exposes only safe summary data: AI readiness, outcome-email mode, `meeting` options (`google` and `jitsi`), `google` configuration/missing-variable names, `database` connection status, and `cron.configured`. It never returns credential values.
 
 ## Strict AI output contract
 
@@ -113,13 +152,11 @@ Legacy fallbacks are used only when no direct provider key is configured:
 
 If a direct key is present but invalid, the endpoint returns a configuration/auth error instead of silently falling back.
 
-`/api/status` exposes only a safe summary (`configured`, `ok`, provider, label, model, message), never the key. The Single and Bulk UIs use this to gate analysis and explain configuration problems. It also reports safe `meeting` status (active provider, available provider options, missing-config message) and `database` status (Supabase ready or session-only); it never exposes credentials.
-
 ## Privacy and redaction
 
 `privacy.js` is shared by browser and server. It replaces emails, phone numbers, URLs/domains, handles, and the likely top resume name with `[EMAIL]`, `[PHONE]`, `[URL]`, `[HANDLE]`, and `[NAME]`. Skills, dates, metrics, and titles are kept.
 
-Redaction is **best-effort**: company names, addresses, unusual names, and other identifying details may remain. Remove sensitive text from the source before analysis if needed. The app does not log request text or keys; the configured AI provider receives the redacted bundle.
+Redaction is **best-effort**: company names, addresses, unusual names, and other identifying details may remain. Remove sensitive text from the source before analysis if needed. The app does not log request text or keys; the configured AI provider receives the redacted bundle. PostgreSQL stores only candidate name/email/role/score/status, interviewer name/role/email, and interview scheduling data; resume text is never stored in the database.
 
 ## OCR for scanned PDFs (Tesseract.js)
 
@@ -129,4 +166,4 @@ Redaction is **best-effort**: company names, addresses, unusual names, and other
 
 - No local ATS scoring/semantic model assets are shipped. `compromise` and the O*NET taxonomy were removed.
 - Candidate name/email guesses for email tools are simple regex heuristics (`guessResumeName`, `guessEmail`), not local scoring.
-- Tests: `node test/client.test.js && node test/analyze.test.js` (or `npm test`).
+- Tests: `npm test` runs `node test/client.test.js && node test/analyze.test.js && node test/interview.test.js`.

@@ -363,7 +363,11 @@ function completeReview(overrides) {
       setHeader: function (key, value) { this.headers[String(key).toLowerCase()] = value; },
       status: function (code) { this.statusCode = code; return this; },
       json: function (body) { this.body = body; return this; },
-      end: function () {}
+      end: function (chunk) {
+        if (chunk !== undefined) {
+          try { this.body = JSON.parse(String(chunk)); } catch (e) { this.body = null; }
+        }
+      }
     };
     return statusHandler({ method: 'GET', headers: {} }, res).then(function () { return res; });
   }

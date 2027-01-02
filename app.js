@@ -609,30 +609,38 @@
     return first.slice(0, 70) || 'the advertised role';
   }
 
-  function renderSingleInterviewCta(interview) {
-    if (interview && interview.joinUrl) {
+  function renderSingleInterviewCta(candidate) {
+    var status = candidate && candidate.status;
+    if (status === 'scheduled') {
       return '<div class="interview-cta is-scheduled" id="singleInterviewCta" data-single-interview="1">'
-        + '<div><h4>' + esc(interview.interviewName || 'Interview') + ' scheduled</h4>'
-        + '<p>' + esc(interview.whenText || ((interview.date || '') + ' at ' + (interview.time || '') + ' (' + (interview.timezone || '') + ')'))
-        + ' · ' + esc(interview.durationMinutes) + ' minutes · '
-        + '<a href="' + esc(interview.joinUrl) + '" target="_blank" rel="noopener noreferrer">Open meeting link</a></p></div>'
-        + '<div class="iv-cta-actions"><button class="ghost" id="btnSingleReschedule" type="button">Reschedule interview</button></div>'
+        + '<div><h4>Interview scheduled</h4>'
+        + '<p>This candidate is scheduled. Manage, reschedule, or cancel the interview in the Interview scheduler.</p></div>'
+        + '<div class="iv-cta-actions"><button class="ghost" id="btnSingleReschedule" type="button">Open interview scheduler</button></div>'
+        + '</div>';
+    }
+    if (status === 'interviewed') {
+      return '<div class="interview-cta is-scheduled" id="singleInterviewCta" data-single-interview="1">'
+        + '<div><h4>Interview completed</h4>'
+        + '<p>The last interview has ended. Schedule the next round in the Interview scheduler.</p></div>'
+        + '<button class="primary" id="btnSingleSchedule" type="button">Schedule next interview</button>'
         + '</div>';
     }
     return '<div class="interview-cta" id="singleInterviewCta" data-single-interview="1">'
       + '<div><h4>Ready to interview?</h4>'
-      + '<p>Schedule the interview manually. Choose an interview round, interviewer email, and Google Meet or Jitsi Meet; both the candidate and interviewer receive the link and calendar attachment by email.</p></div>'
+      + '<p>Choose an interviewer, round, and time in the Interview scheduler. Invitations and the calendar event are sent from there.</p></div>'
       + '<button class="primary" id="btnSingleSchedule" type="button">Schedule interview</button>'
       + '</div>';
   }
 
-  function updateSingleInterview(iv) {
+  function updateSingleInterview(candidate) {
     if (!state.lastAi) return;
-    state.lastAi.interview = iv || null;
-    var cta = elAiReview.querySelector('#singleInterviewCta');
-    if (cta) {
-      cta.outerHTML = renderSingleInterviewCta(state.lastAi.interview);
-      wireSingleSchedule(state.lastAi.data, state.lastAi.ctx);
+    state.lastAi.savedCandidate = candidate || null;
+    var slot = elAiReview.querySelector('#singleInterviewCtaSlot');
+    var decisionEl = elAiReview.querySelector('#singleDecision');
+    var decision = decisionEl ? decisionEl.value : 'select';
+    if (slot) {
+      slot.innerHTML = decision === 'select' ? renderSingleInterviewCta(state.lastAi.savedCandidate) : '';
+      wireSingleSchedule();
     }
     if (global.ATS_SCHEDULER && typeof global.ATS_SCHEDULER.refresh === 'function') global.ATS_SCHEDULER.refresh();
   }
@@ -670,7 +678,8 @@
       + '</select></label>'
       + '<button class="ghost" id="btnSingleSend" type="button">Send outcome email</button>'
       + '</div>'
-      + (decision === 'select' ? renderSingleInterviewCta(null) : '')
+      + '<div id="singleInterviewCtaSlot">' + (decision === 'select' ? renderSingleInterviewCta(null) : '') + '</div>'
+      + '<p class="muted tiny single-sync-note" id="singleSyncNote" aria-live="polite"></p>'
       + '<div class="report-actions">'
       + '<button class="ghost" id="btnCopy" type="button">Copy summary</button>'
       + '<button class="ghost" id="btnDownload" type="button">Download report (.txt)</button>'
@@ -746,7 +755,11 @@
       renderAiReview: function (data) { return renderAiReview(data); },
       renderSingleTools: function (data, ctx) { return renderSingleTools(data, ctx); },
       renderSingleInterviewCta: function (interview) { return renderSingleInterviewCta(interview); },
-      reportText: reportText
+      reportText: reportText,
+      extractFile: extractFile,
+      getSingleSelectedCandidate: getSingleSelectedCandidate,
+      updateSingleInterview: updateSingleInterview,
+      toast: toast
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = global.__ATS__;
     return;
@@ -779,6 +792,31 @@
   var JD_MIN = 20, JD_MAX = 12000, RESUME_MIN = 40, RESUME_MAX = 16000;
 
   function wordCount(s) { return (String(s).match(/\S+/g) || []).length; }
+  function toast(message, kind) {
+    var root = document.getElementById('toastRoot');
+    if (!root) return;
+    var item = document.createElement('div');
+    item.className = 'toast' + (kind ? ' ' + kind : '');
+    if (kind === 'bad' || kind === 'warn') item.setAttribute('role', 'alert');
+    var text = document.createElement('span');
+    text.textContent = String(message === null || message === undefined ? '' : message);
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Dismiss notification');
+    close.textContent = '×';
+    close.addEventListener('click', function () { item.remove(); });
+    item.appendChild(text);
+    item.appendChild(close);
+    root.appendChild(item);
+    while (root.children.length > 4) root.removeChild(root.firstElementChild);
+    function arm(ms) {
+      return setTimeout(function () { if (item.isConnected) item.remove(); }, ms);
+    }
+    var timer = arm(kind === 'bad' ? 9000 : 5500);
+    item.addEventListener('mouseenter', function () { clearTimeout(timer); });
+    item.addEventListener('mouseleave', function () { timer = arm(3500); });
+  }
+
 
   function aiFeatureEnabled() {
     return !!global.location && location.protocol !== 'file:' && !!global.ATS_PRIVACY;
@@ -892,6 +930,149 @@
     refreshGate();
   }
 
+  var singleSync = { latestKey: '', latestPromise: null, chain: Promise.resolve() };
+
+  function singleCandidatePayload() {
+    if (!state.lastAi || !state.lastAi.data) return null;
+    var toEl = elAiReview.querySelector('#singleTo');
+    var decisionEl = elAiReview.querySelector('#singleDecision');
+    var decision = decisionEl ? decisionEl.value : 'select';
+    if (decision !== 'select' && decision !== 'reject') return null;
+    var r = normalizeAiData(state.lastAi.data);
+    var rawEmail = toEl ? toEl.value.trim() : guessEmail(state.lastAi.ctx && state.lastAi.ctx.resumeText);
+    return {
+      name: guessResumeName(state.lastAi.ctx && state.lastAi.ctx.resumeText),
+      email: String(rawEmail || '').trim().toLowerCase(),
+      role: roleFromJd(elJd.value),
+      score: (r && typeof r.score === 'number' && isFinite(r.score)) ? Math.round(r.score) : null,
+      status: decision === 'reject' ? 'rejected' : 'selected',
+      decision: decision
+    };
+  }
+
+  function singlePayloadKey(payload) {
+    return [payload.name, payload.email, payload.role, payload.score, payload.status].join('|');
+  }
+
+  function singlePayloadCurrent(payload) {
+    var current = singleCandidatePayload();
+    return !!(current && singlePayloadKey(current) === singlePayloadKey(payload));
+  }
+
+  function setSingleSyncNote(message, kind) {
+    var note = elAiReview.querySelector('#singleSyncNote');
+    if (!note) return;
+    note.className = 'muted tiny single-sync-note' + (kind ? ' ' + kind : '');
+    note.textContent = message || '';
+  }
+
+  function postSingleCandidate(payload) {
+    return fetch('/api/candidates', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        name: payload.name,
+        email: payload.email,
+        role: payload.role,
+        score: payload.score,
+        status: payload.status
+      })
+    }).then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (body) {
+        if (!response.ok || !body || !body.candidate) {
+          throw new Error((body && body.error) || ('Could not save candidate (HTTP ' + response.status + ').'));
+        }
+        return body.candidate;
+      });
+    });
+  }
+
+  function saveSingleCandidate(force) {
+    var payload = singleCandidatePayload();
+    if (!payload) return Promise.resolve(null);
+    var key = singlePayloadKey(payload);
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(payload.email)) {
+      setSingleSyncNote('Add a valid candidate email to save this decision to the scheduler database.', 'bad');
+      return Promise.resolve(null);
+    }
+    if (!force && singleSync.latestKey === key && singleSync.latestPromise) return singleSync.latestPromise;
+    var task = singleSync.chain.catch(function () {}).then(function () {
+      if (!singlePayloadCurrent(payload)) return null;
+      setSingleSyncNote(payload.status === 'rejected' ? 'Saving decision…' : 'Saving candidate to the scheduler…', '');
+      return postSingleCandidate(payload);
+    }).then(function (candidate) {
+      if (!candidate) return null;
+      if (singlePayloadCurrent(payload)) {
+        if (payload.status === 'rejected') setSingleSyncNote('Candidate saved as rejected in the database.', 'ok');
+        else if (candidate.status === 'scheduled') setSingleSyncNote('Candidate is saved and already scheduled.', 'ok');
+        else if (candidate.status === 'interviewed') setSingleSyncNote('Candidate is saved and available for another interview round.', 'ok');
+        else setSingleSyncNote('Candidate saved to the scheduler database.', 'ok');
+        updateSingleInterview(candidate);
+      }
+      return candidate;
+    }, function (err) {
+      if (singleSync.latestKey === key && singlePayloadCurrent(payload)) {
+        singleSync.latestKey = '';
+        singleSync.latestPromise = null;
+        setSingleSyncNote('Could not save this decision: ' + ((err && err.message) || 'unknown error'), 'bad');
+      }
+      throw err;
+    });
+    singleSync.latestKey = key;
+    singleSync.latestPromise = task;
+    singleSync.chain = task.catch(function () {});
+    return task;
+  }
+
+  function handleSingleDecisionChange() {
+    if (!state.lastAi) return;
+    state.lastAi.savedCandidate = null;
+    setSingleSyncNote('', '');
+    updateSingleInterview(null);
+    saveSingleCandidate(false).catch(function () {});
+  }
+
+  function handleSingleEmailChange() {
+    if (!state.lastAi) return;
+    state.lastAi.savedCandidate = null;
+    setSingleSyncNote('', '');
+    updateSingleInterview(null);
+    saveSingleCandidate(false).catch(function () {});
+  }
+
+  function wireSingleSchedule() {
+    var btn = elAiReview.querySelector('#btnSingleSchedule, #btnSingleReschedule');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      if (btn.disabled) return;
+      var payload = singleCandidatePayload();
+      if (!payload || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(payload.email)) {
+        setSingleSyncNote('Add a valid candidate email before opening the scheduler.', 'bad');
+        var emailInput = elAiReview.querySelector('#singleTo');
+        if (emailInput) emailInput.focus();
+        return;
+      }
+      var original = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Saving candidate…';
+      saveSingleCandidate(true).then(function (candidate) {
+        if (!candidate) {
+          if (btn.isConnected) { btn.disabled = false; btn.textContent = original; }
+          return;
+        }
+        if (typeof global.ATS_SHOW_VIEW === 'function') global.ATS_SHOW_VIEW('interviews');
+        if (candidate.status !== 'scheduled' && global.ATS_SCHEDULER && typeof global.ATS_SCHEDULER.openCandidate === 'function') {
+          global.ATS_SCHEDULER.openCandidate(candidate.id);
+        }
+        if (btn.isConnected) { btn.disabled = false; btn.textContent = original; }
+      }).catch(function (err) {
+        if (btn.isConnected) { btn.disabled = false; btn.textContent = original; }
+        if (typeof toast === 'function') toast((err && err.message) || 'Could not save the candidate.', 'bad');
+      });
+    });
+  }
+
   function wireSingleResult(data, ctx) {
     var r = normalizeAiData(data);
     var decisionSelect = elAiReview.querySelector('#singleDecision');
@@ -927,32 +1108,16 @@
       }).then(function () {
         btnSingle.disabled = false;
         btnSingle.textContent = old;
+        saveSingleCandidate(false).catch(function () {});
       });
     });
 
-    wireSingleSchedule(data, ctx);
-  }
+    if (decisionSelect) decisionSelect.addEventListener('change', handleSingleDecisionChange);
+    var emailInput = elAiReview.querySelector('#singleTo');
+    if (emailInput) emailInput.addEventListener('change', handleSingleEmailChange);
 
-  function wireSingleSchedule(data, ctx) {
-    var btn = elAiReview.querySelector('#btnSingleSchedule, #btnSingleReschedule');
-    if (!btn) return;
-    btn.addEventListener('click', function () {
-      var B = global.ATS_BULK;
-      if (!B || !B.openScheduleInterview) { elHint.textContent = 'bulk.js is missing — cannot schedule interviews.'; return; }
-      var toEl = elAiReview.querySelector('#singleTo');
-      var candidate = {
-        name: guessResumeName(ctx.resumeText),
-        email: toEl ? toEl.value.trim() : '',
-        interview: (state.lastAi && state.lastAi.interview) || null
-      };
-      B.openScheduleInterview(candidate, {
-        source: 'single',
-        role: roleFromJd(elJd.value),
-        onScheduled: function (iv) {
-          updateSingleInterview(iv);
-        }
-      });
-    });
+    wireSingleSchedule();
+    saveSingleCandidate(false).catch(function () {});
   }
 
   function runAiScreening() {
@@ -1171,6 +1336,7 @@
       var active = b.getAttribute('data-view') === name;
       b.classList.toggle('active', active);
       b.setAttribute('aria-selected', active ? 'true' : 'false');
+      b.tabIndex = active ? 0 : -1;
     });
     $('#view-single').hidden = name !== 'single';
     $('#view-bulk').hidden = name !== 'bulk';
@@ -1184,6 +1350,97 @@
     if ((name === 'interviews' || name === 'add-interview') && global.ATS_SCHEDULER && global.ATS_SCHEDULER.onShow) global.ATS_SCHEDULER.onShow(name);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  // ---- sidebar: desktop collapse rail, mobile drawer, toasts ----
+  (function initSidebar() {
+    var shell = document.querySelector('.app-shell');
+    var nav = document.getElementById('workspaceNav');
+    var toggle = document.getElementById('sidebarToggle');
+    var mobileToggle = document.getElementById('mobileNavToggle');
+    var backdrop = document.getElementById('sidebarBackdrop');
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.vtab'));
+    var COLLAPSE_KEY = 'ats.sidebar.collapsed';
+    var collapsed = false;
+    var drawerOpen = false;
+    try { collapsed = localStorage.getItem(COLLAPSE_KEY) === '1'; } catch (e) {}
+    function mobile() { return window.innerWidth <= 860; }
+    tabs.forEach(function (tab) {
+      var label = tab.querySelector('.vtab-label');
+      if (label) tab.setAttribute('title', label.textContent.trim());
+      tab.tabIndex = tab.classList.contains('active') ? 0 : -1;
+    });
+    function apply() {
+      var isMobile = mobile();
+      if (!isMobile) drawerOpen = false;
+      if (shell) shell.classList.toggle('is-collapsed', collapsed && !isMobile);
+      if (backdrop) backdrop.hidden = !(isMobile && drawerOpen);
+      document.body.classList.toggle('sidebar-open', isMobile && drawerOpen);
+      if (nav) nav.setAttribute('aria-hidden', String(isMobile && !drawerOpen));
+      if (mobileToggle) mobileToggle.setAttribute('aria-expanded', String(isMobile && drawerOpen));
+      if (toggle) {
+        var expanded = isMobile ? drawerOpen : !collapsed;
+        var label = isMobile
+          ? (drawerOpen ? 'Close navigation' : 'Open navigation')
+          : (collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', label);
+        toggle.setAttribute('title', label);
+      }
+    }
+    function setDrawer(open, returnFocus) {
+      if (!mobile()) { apply(); return; }
+      drawerOpen = !!open;
+      apply();
+      if (drawerOpen) {
+        var active = nav ? nav.querySelector('.vtab.active') : null;
+        if (active) setTimeout(function () { try { active.focus(); } catch (e) {} }, 40);
+      } else if (returnFocus && mobileToggle) {
+        try { mobileToggle.focus(); } catch (e) {}
+      }
+    }
+    if (toggle) toggle.addEventListener('click', function () {
+      if (mobile()) {
+        var wasOpen = drawerOpen;
+        setDrawer(!drawerOpen, wasOpen);
+      } else {
+        collapsed = !collapsed;
+        try { localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0'); } catch (e) {}
+        apply();
+      }
+    });
+    if (mobileToggle) mobileToggle.addEventListener('click', function () { setDrawer(!drawerOpen, drawerOpen); });
+    if (backdrop) backdrop.addEventListener('click', function () { setDrawer(false, true); });
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () { if (mobile() && drawerOpen) setDrawer(false, false); });
+    });
+    if (nav) nav.addEventListener('keydown', function (e) {
+      var key = e.key;
+      if (['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'].indexOf(key) < 0) return;
+      var idx = tabs.indexOf(document.activeElement);
+      if (idx < 0) return;
+      e.preventDefault();
+      var next = key === 'Home' ? 0 : key === 'End' ? tabs.length - 1
+        : (key === 'ArrowDown' || key === 'ArrowRight') ? (idx + 1) % tabs.length : (idx - 1 + tabs.length) % tabs.length;
+      tabs[next].focus();
+      showView(tabs[next].getAttribute('data-view'));
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && mobile() && drawerOpen) {
+        e.preventDefault();
+        setDrawer(false, true);
+      }
+    });
+    var wasMobile = mobile();
+    window.addEventListener('resize', function () {
+      var nowMobile = mobile();
+      if (nowMobile !== wasMobile) {
+        wasMobile = nowMobile;
+        if (!nowMobile) drawerOpen = false;
+        apply();
+      }
+    });
+    apply();
+  })();
 
   // Delegated so AI result tabs work in the single view and in bulk detail modals.
   document.addEventListener('click', function (e) {
@@ -1220,12 +1477,22 @@
   global.ATS_APP = {
     esc: esc,
     extractFile: extractFile,
+    cleanExtractedText: cleanExtractedText,
+    stripPageArtifacts: stripPageArtifacts,
+    columnSplitX: columnSplitX,
+    itemsToText: itemsToText,
+    groupLines: groupLines,
+    lineToText: lineToText,
+    isHeading: isHeading,
     renderAiReview: renderAiReview,
+    renderSingleTools: renderSingleTools,
+    renderSingleInterviewCta: renderSingleInterviewCta,
     reportText: reportText,
     guessEmail: guessEmail,
     guessResumeName: guessResumeName,
     getSingleSelectedCandidate: getSingleSelectedCandidate,
-    updateSingleInterview: updateSingleInterview
+    updateSingleInterview: updateSingleInterview,
+    toast: toast
   };
 
   refreshGate();

@@ -5,6 +5,12 @@
   "functions": {
     "api/analyze.js": {
       "maxDuration": 60
+    },
+    "api/interviews.js": {
+      "maxDuration": 60
+    },
+    "api/send-due.js": {
+      "maxDuration": 60
     }
   }
 }

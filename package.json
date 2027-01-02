@@ -10,7 +10,8 @@
     "test": "node test/client.test.js && node test/analyze.test.js && node test/interview.test.js"
   },
   "dependencies": {
-    "nodemailer": "^6.9.13"
+    "nodemailer": "^6.9.13",
+    "pg": "^8.23.1"
   },
   "engines": {
     "node": ">=18"
